@@ -12,7 +12,6 @@ from app.core.cache import cached_call
 from app.core.database import get_db, get_read_db
 from app.core.storage import save_upload_file
 from app.models.base import to_decimal
-from app.models.booking import Trip, TripExpense
 from app.models.operations import FuelRecord
 from app.models.user import User
 from app.models.vehicle import Vehicle
@@ -52,24 +51,11 @@ def list_fuel_records(
         total_distance = 0
         vehicle_wise = []
 
-        missing_dist_vids = [
-            vid for vid, recs in by_vehicle_recs.items()
-            if len(recs) < 2 or max(x.odometer for x in recs) - min(x.odometer for x in recs) <= 0
-        ]
-        trips_dist_by_vid: dict[int, int] = defaultdict(int)
-        if missing_dist_vids:
-            for t in db.scalars(
-                select(Trip).where(Trip.vehicle_id.in_(missing_dist_vids), Trip.status == "Completed")
-            ).all():
-                trips_dist_by_vid[t.vehicle_id] += t.total_distance_km
-
         for vid, v_recs in by_vehicle_recs.items():
             ordered = sorted(v_recs, key=lambda x: (x.odometer, x.fuel_date, x.id))
             v_litres = sum((to_decimal(x.litres) for x in ordered), Decimal("0.00"))
             v_cost = sum((to_decimal(x.total_amount) for x in ordered), Decimal("0.00"))
             v_dist = (ordered[-1].odometer - ordered[0].odometer) if len(ordered) >= 2 else 0
-            if v_dist <= 0:
-                v_dist = trips_dist_by_vid.get(vid, 0)
             total_distance += max(v_dist, 0)
             avg_mileage = round(v_dist / float(v_litres), 2) if v_litres > 0 and v_dist > 0 else 0.0
             cost_per_km = round(float(v_cost) / v_dist, 2) if v_dist > 0 else 0.0
@@ -97,8 +83,6 @@ def list_fuel_records(
                     "fuel_code": r.fuel_code,
                     "vehicle_id": r.vehicle_id,
                     "vehicle_label": f"{r.vehicle.registration_number} ({r.vehicle.vehicle_name})" if r.vehicle else "-",
-                    "trip_id": r.trip_id,
-                    "trip_code": r.trip.trip_code if r.trip else None,
                     "fuel_date": r.fuel_date,
                     "fuel_type": r.fuel_type,
                     "litres": float(r.litres),
@@ -107,7 +91,6 @@ def list_fuel_records(
                     "odometer": r.odometer,
                     "fuel_station": r.fuel_station,
                     "receipt_path": r.receipt_path,
-                    "included_in_trip_expense": r.included_in_trip_expense,
                     "notes": r.notes,
                 }
                 for r in records
@@ -134,20 +117,6 @@ def create_fuel_record(
     if not vehicle:
         raise HTTPException(status_code=404, detail="Vehicle not found")
 
-    included_in_trip = payload.included_in_trip_expense
-    if payload.trip_id:
-        trip = db.get(Trip, payload.trip_id)
-        if not trip:
-            raise HTTPException(status_code=404, detail="Linked trip not found")
-        # Prevent double-counting if trip already has a Fuel direct expense
-        has_trip_fuel = db.scalar(
-            select(TripExpense).where(
-                TripExpense.trip_id == trip.id, TripExpense.category == "Fuel"
-            )
-        )
-        if has_trip_fuel:
-            included_in_trip = True
-
     total_amount = (to_decimal(payload.litres) * to_decimal(payload.price_per_litre)).quantize(
         Decimal("0.01")
     )
@@ -155,7 +124,7 @@ def create_fuel_record(
     record = FuelRecord(
         fuel_code=generate_code(db, FuelRecord, "fuel_code", "FUEL"),
         vehicle_id=vehicle.id,
-        trip_id=payload.trip_id,
+        trip_id=None,
         fuel_date=payload.fuel_date,
         fuel_type=payload.fuel_type,
         litres=to_decimal(payload.litres),
@@ -163,7 +132,7 @@ def create_fuel_record(
         total_amount=total_amount,
         odometer=payload.odometer,
         fuel_station=payload.fuel_station,
-        included_in_trip_expense=included_in_trip,
+        included_in_trip_expense=False,
         notes=payload.notes,
     )
     db.add(record)

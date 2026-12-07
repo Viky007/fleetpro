@@ -1,9 +1,10 @@
 import React, { useEffect, useState } from "react";
-import { Plus, Wallet, FileDown, IndianRupee } from "lucide-react";
+import { Plus, Wallet, FileDown, IndianRupee, Trash2 } from "lucide-react";
 import { api, ApiError } from "../lib/api";
 import { formatDate, formatINR } from "../lib/format";
 import { useToast } from "../context/ToastContext";
 import { Modal } from "../components/ui/Modal";
+import { ConfirmDialog } from "../components/ui/ConfirmDialog";
 import { Badge } from "../components/ui/Badge";
 import { EmptyState } from "../components/ui/EmptyState";
 import { PageSkeleton } from "../components/ui/Skeleton";
@@ -46,11 +47,14 @@ export function SalariesPage() {
   const [calcOpen, setCalcOpen] = useState(false);
   const [advOpen, setAdvOpen] = useState(false);
   const [payTarget, setPayTarget] = useState<SalaryRecordItem | null>(null);
+  const [deleteSalaryTarget, setDeleteSalaryTarget] = useState<SalaryRecordItem | null>(null);
+  const [deleteAdvanceTarget, setDeleteAdvanceTarget] = useState<AdvanceItem | null>(null);
 
   // Calculate form
   const [driverId, setDriverId] = useState("");
   const [salaryMonth, setSalaryMonth] = useState(new Date().toISOString().slice(0, 7));
   const [workingDays, setWorkingDays] = useState("26");
+  const [eligibleTrips, setEligibleTrips] = useState("0");
   const [tripAllowance, setTripAllowance] = useState("0");
   const [allowances, setAllowances] = useState("0");
   const [bonus, setBonus] = useState("0");
@@ -104,6 +108,10 @@ export function SalariesPage() {
         driver_id: Number(driverId),
         salary_month: salaryMonth,
         working_days: Number(workingDays || 0),
+        eligible_trips:
+          selectedDriver?.salary_type === "Per Trip" || selectedDriver?.salary_type === "Hybrid"
+            ? Number(eligibleTrips || 0)
+            : null,
         trip_allowance: Number(tripAllowance || 0),
         allowances: Number(allowances || 0),
         bonus: Number(bonus || 0),
@@ -153,6 +161,32 @@ export function SalariesPage() {
       loadData();
     } catch (err) {
       showToast(err instanceof ApiError ? err.message : "Payment failed", "error");
+    }
+  };
+
+  const handleDeleteSalary = async () => {
+    if (!deleteSalaryTarget) return;
+    try {
+      await api.del(`/salaries/${deleteSalaryTarget.id}`);
+      showToast("Salary record deleted", "success");
+      setDeleteSalaryTarget(null);
+      loadData();
+    } catch (err) {
+      showToast(err instanceof ApiError ? err.message : "Cannot delete salary record", "error");
+      setDeleteSalaryTarget(null);
+    }
+  };
+
+  const handleDeleteAdvance = async () => {
+    if (!deleteAdvanceTarget) return;
+    try {
+      await api.del(`/salaries/advances/${deleteAdvanceTarget.id}`);
+      showToast("Driver advance deleted", "success");
+      setDeleteAdvanceTarget(null);
+      loadData();
+    } catch (err) {
+      showToast(err instanceof ApiError ? err.message : "Cannot delete advance", "error");
+      setDeleteAdvanceTarget(null);
     }
   };
 
@@ -239,6 +273,13 @@ export function SalariesPage() {
                         >
                           <FileDown className="w-4 h-4" />
                         </button>
+                        <button
+                          onClick={() => setDeleteSalaryTarget(s)}
+                          title="Delete Salary Record"
+                          className="p-1.5 rounded-lg text-[#DC2626] hover:bg-red-50"
+                        >
+                          <Trash2 className="w-4 h-4" />
+                        </button>
                       </div>
                     </td>
                   </tr>
@@ -265,6 +306,7 @@ export function SalariesPage() {
                   <th className="fp-th text-right">Advance Given</th>
                   <th className="fp-th text-right">Adjusted</th>
                   <th className="fp-th text-right">Remaining</th>
+                  <th className="fp-th text-right">Actions</th>
                 </tr>
               </thead>
               <tbody>
@@ -276,6 +318,15 @@ export function SalariesPage() {
                     <td className="fp-td text-right">{formatINR(a.amount)}</td>
                     <td className="fp-td text-right text-[#16A34A]">{formatINR(a.adjusted_amount)}</td>
                     <td className="fp-td text-right font-semibold text-[#D97706]">{formatINR(a.remaining_amount)}</td>
+                    <td className="fp-td text-right">
+                      <button
+                        onClick={() => setDeleteAdvanceTarget(a)}
+                        title="Delete Advance"
+                        className="p-1.5 rounded-lg text-[#DC2626] hover:bg-red-50"
+                      >
+                        <Trash2 className="w-4 h-4" />
+                      </button>
+                    </td>
                   </tr>
                 ))}
               </tbody>
@@ -305,9 +356,15 @@ export function SalariesPage() {
               <input type="number" min="0" max="31" value={workingDays} onChange={(e) => setWorkingDays(e.target.value)} className="fp-input" />
             </div>
           )}
+          {(selectedDriver?.salary_type === "Per Trip" || selectedDriver?.salary_type === "Hybrid") && (
+            <div>
+              <label className="fp-label">Trip Count (Trips × Per Trip Rate)</label>
+              <input type="number" min="0" value={eligibleTrips} onChange={(e) => setEligibleTrips(e.target.value)} className="fp-input" />
+            </div>
+          )}
           {selectedDriver?.salary_type === "Hybrid" && (
             <div>
-              <label className="fp-label">Trip Allowance Override (₹, leave 0 for auto trips × rate)</label>
+              <label className="fp-label">Trip Allowance Override (₹, leave 0 to use Trip Count × Rate)</label>
               <input type="number" step="0.01" min="0" value={tripAllowance} onChange={(e) => setTripAllowance(e.target.value)} className="fp-input" />
             </div>
           )}
@@ -405,6 +462,26 @@ export function SalariesPage() {
           </div>
         </form>
       </Modal>
+
+      <ConfirmDialog
+        open={Boolean(deleteSalaryTarget)}
+        onClose={() => setDeleteSalaryTarget(null)}
+        onConfirm={handleDeleteSalary}
+        title="Delete Salary Record"
+        message={`Delete ${deleteSalaryTarget?.salary_code} for ${deleteSalaryTarget?.driver_name} (${deleteSalaryTarget?.salary_month})? Any linked salary payments will also be removed and any adjusted advances will be restored.`}
+        confirmLabel="Delete Salary"
+        danger
+      />
+
+      <ConfirmDialog
+        open={Boolean(deleteAdvanceTarget)}
+        onClose={() => setDeleteAdvanceTarget(null)}
+        onConfirm={handleDeleteAdvance}
+        title="Delete Driver Advance"
+        message={`Delete advance ${deleteAdvanceTarget?.advance_code} (${formatINR(deleteAdvanceTarget?.amount)}) for ${deleteAdvanceTarget?.driver_name}? Advances already adjusted against a salary cannot be deleted.`}
+        confirmLabel="Delete Advance"
+        danger
+      />
     </div>
   );
 }

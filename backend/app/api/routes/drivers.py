@@ -155,7 +155,7 @@ def create_driver(
 @router.get("/{driver_id}")
 def get_driver_details(
     driver_id: int,
-    db: Session = Depends(get_db),
+    db: Session = Depends(get_read_db),
     _: User = Depends(get_current_owner),
 ):
     driver = db.get(Driver, driver_id)
@@ -163,11 +163,6 @@ def get_driver_details(
         raise HTTPException(status_code=404, detail="Driver not found")
 
     assigned_vehicle = db.scalar(select(Vehicle).where(Vehicle.assigned_driver_id == driver_id))
-    trips = db.scalars(
-        select(Trip)
-        .where(Trip.driver_id == driver_id, Trip.status == "Completed")
-        .order_by(Trip.completed_at.desc())
-    ).all()
     salaries = db.scalars(
         select(DriverSalaryRecord)
         .where(DriverSalaryRecord.driver_id == driver_id)
@@ -207,25 +202,11 @@ def get_driver_details(
             else None
         ),
         "summary": {
-            "completed_trips": len(trips),
             "total_earnings": float(total_earnings),
             "total_paid_salary": float(total_paid),
             "salary_pending": float(salary_pending),
             "unadjusted_advances": float(unadjusted_advances),
         },
-        "completed_trips": [
-            {
-                "id": t.id,
-                "trip_code": t.trip_code,
-                "vehicle": t.vehicle.registration_number if t.vehicle else "-",
-                "customer": t.customer.name if t.customer else "-",
-                "route": f"{t.booking.pickup_location} -> {t.booking.destination}" if t.booking else "-",
-                "total_distance_km": t.total_distance_km,
-                "actual_trip_amount": float(t.actual_trip_amount),
-                "completed_at": t.completed_at,
-            }
-            for t in trips
-        ],
         "advances": [
             {
                 "id": a.id,

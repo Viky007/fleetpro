@@ -61,21 +61,11 @@ interface DriverDetailResponse {
   driver: DriverItem;
   assigned_vehicle?: { id: number; registration_number: string; vehicle_name: string } | null;
   summary: {
-    completed_trips: number;
     total_earnings: number;
     total_paid_salary: number;
     salary_pending: number;
     unadjusted_advances: number;
   };
-  completed_trips: Array<{
-    id: number;
-    trip_code: string;
-    vehicle: string;
-    customer: string;
-    route: string;
-    total_distance_km: number;
-    actual_trip_amount: number;
-  }>;
   advances: Array<{
     id: number;
     advance_code: string;
@@ -495,11 +485,7 @@ export function DriversPage() {
       >
         {detailData && (
           <div className="space-y-5">
-            <div className="grid grid-cols-2 sm:grid-cols-5 gap-3">
-              <div className="p-3 rounded-lg bg-[#EFF6FF] border border-blue-100">
-                <p className="text-[11px] text-[#64748B]">Completed Trips</p>
-                <p className="text-base font-bold text-[#174EA6]">{detailData.summary.completed_trips}</p>
-              </div>
+            <div className="grid grid-cols-2 sm:grid-cols-4 gap-3">
               <div className="p-3 rounded-lg bg-[#F8FAFC] border border-[#E2E8F0]">
                 <p className="text-[11px] text-[#64748B]">Total Earnings</p>
                 <p className="text-base font-bold text-[#172B4D]">{formatINR(detailData.summary.total_earnings)}</p>
@@ -546,30 +532,16 @@ export function DriversPage() {
               </label>
             </div>
 
-            <div className="grid grid-cols-1 md:grid-cols-2 gap-4 text-xs">
-              <div className="p-3 rounded-lg border border-[#E2E8F0]">
-                <h4 className="font-semibold text-[#64748B] uppercase mb-2">Completed Trips</h4>
-                <div className="space-y-1.5 max-h-44 overflow-y-auto">
-                  {detailData.completed_trips.map((t) => (
-                    <div key={t.id} className="flex justify-between border-b border-slate-100 pb-1">
-                      <span>{t.trip_code} • {t.route}</span>
-                      <span className="font-medium">{t.total_distance_km} km</span>
-                    </div>
-                  ))}
-                  {detailData.completed_trips.length === 0 && <p className="text-[#94A3B8]">No completed trips.</p>}
-                </div>
-              </div>
-              <div className="p-3 rounded-lg border border-[#E2E8F0]">
-                <h4 className="font-semibold text-[#64748B] uppercase mb-2">Salary Payment History</h4>
-                <div className="space-y-1.5 max-h-44 overflow-y-auto">
-                  {detailData.payment_history.map((p) => (
-                    <div key={p.id} className="flex justify-between border-b border-slate-100 pb-1">
-                      <span>{p.payment_code} • {p.salary_month} ({p.payment_method})</span>
-                      <span className="font-semibold text-[#16A34A]">{formatINR(p.amount)}</span>
-                    </div>
-                  ))}
-                  {detailData.payment_history.length === 0 && <p className="text-[#94A3B8]">No salary payments yet.</p>}
-                </div>
+            <div className="p-3 rounded-lg border border-[#E2E8F0] text-xs">
+              <h4 className="font-semibold text-[#64748B] uppercase mb-2">Salary Payment History</h4>
+              <div className="space-y-1.5 max-h-44 overflow-y-auto">
+                {detailData.payment_history.map((p) => (
+                  <div key={p.id} className="flex justify-between border-b border-slate-100 pb-1">
+                    <span>{p.payment_code} • {p.salary_month} ({p.payment_method})</span>
+                    <span className="font-semibold text-[#16A34A]">{formatINR(p.amount)}</span>
+                  </div>
+                ))}
+                {detailData.payment_history.length === 0 && <p className="text-[#94A3B8]">No salary payments yet.</p>}
               </div>
             </div>
           </div>

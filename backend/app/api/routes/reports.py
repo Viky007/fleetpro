@@ -19,19 +19,7 @@ from app.services.report_service import (
 router = APIRouter(prefix="/reports", tags=["Reports"])
 
 REPORT_CATALOG = [
-    {"id": "daily_revenue", "name": "Daily Revenue Report", "category": "Revenue"},
-    {"id": "weekly_revenue", "name": "Weekly Revenue Report", "category": "Revenue"},
-    {"id": "monthly_revenue", "name": "Monthly Revenue Report", "category": "Revenue"},
-    {"id": "yearly_revenue", "name": "Yearly Revenue Report", "category": "Revenue"},
-    {"id": "profit_loss", "name": "Profit & Loss Report", "category": "Financial"},
-    {"id": "vehicle_profit", "name": "Vehicle-wise Profit Report", "category": "Financial"},
-    {"id": "driver_salary", "name": "Driver Salary Report", "category": "Payroll"},
-    {"id": "fuel_expense", "name": "Fuel Expense Report", "category": "Operations"},
-    {"id": "maintenance", "name": "Maintenance Report", "category": "Operations"},
-    {"id": "customer_payment", "name": "Customer Payment Report", "category": "Receivables"},
-    {"id": "pending_payment", "name": "Pending Payment Report", "category": "Receivables"},
-    {"id": "trip_history", "name": "Trip History Report", "category": "Operations"},
-    {"id": "general_expense", "name": "General Expense Report", "category": "Financial"},
+    {"id": "fleet_summary", "name": "Complete Fleet Report (All-in-One)", "category": "All-in-One"},
 ]
 
 

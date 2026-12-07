@@ -6,11 +6,7 @@ import {
   Navigation,
   Wrench,
   UserCheck,
-  MapPin,
-  IndianRupee,
-  Receipt,
-  TrendingUp,
-  Clock,
+  Fuel,
   Wallet,
   AlertTriangle,
   Calendar,
@@ -19,8 +15,6 @@ import {
   ResponsiveContainer,
   BarChart,
   Bar,
-  LineChart,
-  Line,
   XAxis,
   YAxis,
   CartesianGrid,
@@ -41,57 +35,36 @@ interface DashboardResponse {
     running_vehicles: number;
     vehicles_under_maintenance: number;
     total_drivers: number;
-    total_trips: number;
-    total_revenue: number;
-    total_expenses: number;
-    net_profit: number;
-    pending_customer_payments: number;
+    total_fuel_expense: number;
+    total_maintenance_expense: number;
+    total_driver_salaries: number;
     pending_driver_salaries: number;
   };
   charts: {
     monthly_series: Array<{
       month: string;
-      revenue: number;
-      expenses: number;
-      profit: number;
+      month_key: string;
       fuel_cost: number;
       maintenance_cost: number;
+      driver_salary: number;
     }>;
-    vehicle_comparison: Array<{
+    vehicle_expenses: Array<{
       vehicle_id: number;
       registration_number: string;
       vehicle_name: string;
-      revenue: number;
-      profit: number;
       fuel_cost: number;
       maintenance_cost: number;
+      total_expenses: number;
     }>;
   };
-  recent_trips: Array<{
+  recent_maintenance: Array<{
     id: number;
-    trip_code: string;
-    customer_name: string;
+    maintenance_code: string;
     vehicle: string;
-    route: string;
-    actual_trip_amount: number;
-    status: string;
-  }>;
-  recent_payments: Array<{
-    id: number;
-    payment_code: string;
-    customer_name: string;
-    amount: number;
-    payment_method: string;
-    payment_date: string;
-    is_advance: boolean;
-  }>;
-  recent_expenses: Array<{
-    id: number;
-    expense_code: string;
     category: string;
-    description: string;
-    amount: number;
-    expense_date: string;
+    total_cost: number;
+    service_date: string;
+    status: string;
   }>;
   upcoming_services: Array<{
     vehicle_id: number;
@@ -107,13 +80,6 @@ interface DashboardResponse {
     label: string;
     expiry_date: string;
     days_left: number;
-  }>;
-  pending_customer_payments_list: Array<{
-    trip_id: number;
-    trip_code: string;
-    customer_name: string;
-    remaining_balance: number;
-    payment_status: string;
   }>;
   pending_driver_salaries_list: Array<{
     salary_id: number;
@@ -207,30 +173,23 @@ export function DashboardPage() {
         </div>
       </div>
 
-      {/* 11 Summary KPI Cards */}
+      {/* Summary KPI Cards */}
       <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4">
         <StatCard label="Total Vehicles" value={kpis.total_vehicles} icon={<Truck className="w-5 h-5" />} tone="blue" />
         <StatCard label="Available Vehicles" value={kpis.available_vehicles} icon={<CheckCircle2 className="w-5 h-5" />} tone="green" />
         <StatCard label="Running Vehicles" value={kpis.running_vehicles} icon={<Navigation className="w-5 h-5" />} tone="blue" />
         <StatCard label="Under Maintenance" value={kpis.vehicles_under_maintenance} icon={<Wrench className="w-5 h-5" />} tone="amber" />
         <StatCard label="Active Drivers" value={kpis.total_drivers} icon={<UserCheck className="w-5 h-5" />} tone="slate" />
-        <StatCard label="Completed Trips" value={kpis.total_trips} icon={<MapPin className="w-5 h-5" />} tone="blue" />
-        <StatCard label="Total Revenue" value={formatINR(kpis.total_revenue)} icon={<IndianRupee className="w-5 h-5" />} tone="green" />
-        <StatCard label="Total Expenses" value={formatINR(kpis.total_expenses)} icon={<Receipt className="w-5 h-5" />} tone="red" />
-        <StatCard
-          label="Net Profit"
-          value={formatINR(kpis.net_profit)}
-          icon={<TrendingUp className="w-5 h-5" />}
-          tone={kpis.net_profit >= 0 ? "green" : "red"}
-        />
-        <StatCard label="Pending Customer Payments" value={formatINR(kpis.pending_customer_payments)} icon={<Clock className="w-5 h-5" />} tone="amber" />
-        <StatCard label="Pending Driver Salaries" value={formatINR(kpis.pending_driver_salaries)} icon={<Wallet className="w-5 h-5" />} tone="amber" />
+        <StatCard label="Fuel Expenses" value={formatINR(kpis.total_fuel_expense)} icon={<Fuel className="w-5 h-5" />} tone="amber" />
+        <StatCard label="Maintenance Cost" value={formatINR(kpis.total_maintenance_expense)} icon={<Wrench className="w-5 h-5" />} tone="red" />
+        <StatCard label="Driver Salaries" value={formatINR(kpis.total_driver_salaries)} icon={<Wallet className="w-5 h-5" />} tone="blue" />
+        <StatCard label="Pending Salaries" value={formatINR(kpis.pending_driver_salaries)} icon={<Wallet className="w-5 h-5" />} tone="amber" />
       </div>
 
-      {/* 6 Analytics Charts */}
+      {/* Analytics Charts */}
       <div className="grid grid-cols-1 lg:grid-cols-2 gap-6">
         <div className="fp-card p-5">
-          <h3 className="text-sm font-semibold text-[#172B4D] mb-4">Monthly Revenue vs Expenses</h3>
+          <h3 className="text-sm font-semibold text-[#172B4D] mb-4">Monthly Fuel & Maintenance Costs</h3>
           <div className="h-64">
             <ResponsiveContainer width="100%" height="100%">
               <BarChart data={charts.monthly_series}>
@@ -239,75 +198,15 @@ export function DashboardPage() {
                 <YAxis tick={{ fontSize: 11, fill: "#64748B" }} />
                 <Tooltip formatter={(val: number) => formatINR(val)} />
                 <Legend wrapperStyle={{ fontSize: 12 }} />
-                <Bar dataKey="revenue" name="Revenue" fill="#2563EB" radius={[4, 4, 0, 0]} />
-                <Bar dataKey="expenses" name="Expenses" fill="#94A3B8" radius={[4, 4, 0, 0]} />
-              </BarChart>
-            </ResponsiveContainer>
-          </div>
-        </div>
-
-        <div className="fp-card p-5">
-          <h3 className="text-sm font-semibold text-[#172B4D] mb-4">Monthly Net Profit</h3>
-          <div className="h-64">
-            <ResponsiveContainer width="100%" height="100%">
-              <LineChart data={charts.monthly_series}>
-                <CartesianGrid strokeDasharray="3 3" stroke="#E2E8F0" />
-                <XAxis dataKey="month" tick={{ fontSize: 11, fill: "#64748B" }} />
-                <YAxis tick={{ fontSize: 11, fill: "#64748B" }} />
-                <Tooltip formatter={(val: number) => formatINR(val)} />
-                <Line type="monotone" dataKey="profit" name="Net Profit" stroke="#16A34A" strokeWidth={2.5} dot={{ r: 3 }} />
-              </LineChart>
-            </ResponsiveContainer>
-          </div>
-        </div>
-
-        <div className="fp-card p-5">
-          <h3 className="text-sm font-semibold text-[#172B4D] mb-4">Vehicle-wise Revenue</h3>
-          <div className="h-64">
-            <ResponsiveContainer width="100%" height="100%">
-              <BarChart data={charts.vehicle_comparison}>
-                <CartesianGrid strokeDasharray="3 3" stroke="#E2E8F0" />
-                <XAxis dataKey="registration_number" tick={{ fontSize: 11, fill: "#64748B" }} />
-                <YAxis tick={{ fontSize: 11, fill: "#64748B" }} />
-                <Tooltip formatter={(val: number) => formatINR(val)} />
-                <Bar dataKey="revenue" name="Revenue" fill="#2563EB" radius={[4, 4, 0, 0]} />
-              </BarChart>
-            </ResponsiveContainer>
-          </div>
-        </div>
-
-        <div className="fp-card p-5">
-          <h3 className="text-sm font-semibold text-[#172B4D] mb-4">Vehicle-wise Profit</h3>
-          <div className="h-64">
-            <ResponsiveContainer width="100%" height="100%">
-              <BarChart data={charts.vehicle_comparison}>
-                <CartesianGrid strokeDasharray="3 3" stroke="#E2E8F0" />
-                <XAxis dataKey="registration_number" tick={{ fontSize: 11, fill: "#64748B" }} />
-                <YAxis tick={{ fontSize: 11, fill: "#64748B" }} />
-                <Tooltip formatter={(val: number) => formatINR(val)} />
-                <Bar dataKey="profit" name="Profit" fill="#174EA6" radius={[4, 4, 0, 0]} />
-              </BarChart>
-            </ResponsiveContainer>
-          </div>
-        </div>
-
-        <div className="fp-card p-5">
-          <h3 className="text-sm font-semibold text-[#172B4D] mb-4">Monthly Fuel Expense</h3>
-          <div className="h-64">
-            <ResponsiveContainer width="100%" height="100%">
-              <BarChart data={charts.monthly_series}>
-                <CartesianGrid strokeDasharray="3 3" stroke="#E2E8F0" />
-                <XAxis dataKey="month" tick={{ fontSize: 11, fill: "#64748B" }} />
-                <YAxis tick={{ fontSize: 11, fill: "#64748B" }} />
-                <Tooltip formatter={(val: number) => formatINR(val)} />
                 <Bar dataKey="fuel_cost" name="Fuel Cost" fill="#F59E0B" radius={[4, 4, 0, 0]} />
+                <Bar dataKey="maintenance_cost" name="Maintenance Cost" fill="#DC2626" radius={[4, 4, 0, 0]} />
               </BarChart>
             </ResponsiveContainer>
           </div>
         </div>
 
         <div className="fp-card p-5">
-          <h3 className="text-sm font-semibold text-[#172B4D] mb-4">Monthly Maintenance Expense</h3>
+          <h3 className="text-sm font-semibold text-[#172B4D] mb-4">Monthly Driver Salaries</h3>
           <div className="h-64">
             <ResponsiveContainer width="100%" height="100%">
               <BarChart data={charts.monthly_series}>
@@ -315,7 +214,25 @@ export function DashboardPage() {
                 <XAxis dataKey="month" tick={{ fontSize: 11, fill: "#64748B" }} />
                 <YAxis tick={{ fontSize: 11, fill: "#64748B" }} />
                 <Tooltip formatter={(val: number) => formatINR(val)} />
-                <Bar dataKey="maintenance_cost" name="Maintenance Cost" fill="#DC2626" radius={[4, 4, 0, 0]} />
+                <Legend wrapperStyle={{ fontSize: 12 }} />
+                <Bar dataKey="driver_salary" name="Driver Salaries" fill="#2563EB" radius={[4, 4, 0, 0]} />
+              </BarChart>
+            </ResponsiveContainer>
+          </div>
+        </div>
+
+        <div className="fp-card p-5 lg:col-span-2">
+          <h3 className="text-sm font-semibold text-[#172B4D] mb-4">Vehicle-wise Fuel & Maintenance Costs</h3>
+          <div className="h-64">
+            <ResponsiveContainer width="100%" height="100%">
+              <BarChart data={charts.vehicle_expenses}>
+                <CartesianGrid strokeDasharray="3 3" stroke="#E2E8F0" />
+                <XAxis dataKey="registration_number" tick={{ fontSize: 11, fill: "#64748B" }} />
+                <YAxis tick={{ fontSize: 11, fill: "#64748B" }} />
+                <Tooltip formatter={(val: number) => formatINR(val)} />
+                <Legend wrapperStyle={{ fontSize: 12 }} />
+                <Bar dataKey="fuel_cost" name="Fuel" fill="#F59E0B" radius={[4, 4, 0, 0]} />
+                <Bar dataKey="maintenance_cost" name="Maintenance" fill="#DC2626" radius={[4, 4, 0, 0]} />
               </BarChart>
             </ResponsiveContainer>
           </div>
@@ -326,83 +243,29 @@ export function DashboardPage() {
       <div className="grid grid-cols-1 lg:grid-cols-2 gap-6">
         <div className="fp-card overflow-hidden">
           <div className="px-5 py-3.5 border-b border-[#E2E8F0] flex items-center justify-between">
-            <h3 className="text-sm font-semibold text-[#172B4D]">Recent Trips</h3>
-            <button onClick={() => navigate("/bookings")} className="text-xs font-medium text-[#2563EB] hover:underline">
+            <h3 className="text-sm font-semibold text-[#172B4D]">Recent Maintenance</h3>
+            <button onClick={() => navigate("/maintenance")} className="text-xs font-medium text-[#2563EB] hover:underline">
               View All
             </button>
           </div>
           <div className="divide-y divide-[#E2E8F0]">
-            {data.recent_trips.length === 0 ? (
-              <p className="p-5 text-xs text-[#64748B]">No trips recorded yet.</p>
+            {data.recent_maintenance.length === 0 ? (
+              <p className="p-5 text-xs text-[#64748B]">No maintenance records yet.</p>
             ) : (
-              data.recent_trips.map((t) => (
-                <div key={t.id} className="px-5 py-3 flex items-center justify-between text-xs">
+              data.recent_maintenance.map((m) => (
+                <div key={m.id} className="px-5 py-3 flex items-center justify-between text-xs">
                   <div>
                     <p className="font-semibold text-[#172B4D]">
-                      {t.trip_code} • {t.customer_name}
+                      {m.maintenance_code} • {m.vehicle}
                     </p>
                     <p className="text-[#64748B] mt-0.5">
-                      {t.vehicle} • {t.route}
+                      {m.category} • {formatDate(m.service_date)}
                     </p>
                   </div>
                   <div className="text-right">
-                    <p className="font-semibold text-[#172B4D]">{formatINR(t.actual_trip_amount)}</p>
-                    <Badge label={t.status} />
+                    <p className="font-semibold text-[#172B4D]">{formatINR(m.total_cost)}</p>
+                    <Badge label={m.status} />
                   </div>
-                </div>
-              ))
-            )}
-          </div>
-        </div>
-
-        <div className="fp-card overflow-hidden">
-          <div className="px-5 py-3.5 border-b border-[#E2E8F0] flex items-center justify-between">
-            <h3 className="text-sm font-semibold text-[#172B4D]">Recent Payments</h3>
-            <button onClick={() => navigate("/payments")} className="text-xs font-medium text-[#2563EB] hover:underline">
-              View All
-            </button>
-          </div>
-          <div className="divide-y divide-[#E2E8F0]">
-            {data.recent_payments.length === 0 ? (
-              <p className="p-5 text-xs text-[#64748B]">No customer payments recorded yet.</p>
-            ) : (
-              data.recent_payments.map((p) => (
-                <div key={p.id} className="px-5 py-3 flex items-center justify-between text-xs">
-                  <div>
-                    <p className="font-semibold text-[#172B4D]">
-                      {p.payment_code} • {p.customer_name}
-                    </p>
-                    <p className="text-[#64748B] mt-0.5">
-                      {p.payment_method} {p.is_advance ? "• Advance" : ""} • {formatDate(p.payment_date)}
-                    </p>
-                  </div>
-                  <p className="font-semibold text-[#16A34A]">{formatINR(p.amount)}</p>
-                </div>
-              ))
-            )}
-          </div>
-        </div>
-
-        <div className="fp-card overflow-hidden">
-          <div className="px-5 py-3.5 border-b border-[#E2E8F0] flex items-center justify-between">
-            <h3 className="text-sm font-semibold text-[#172B4D]">Recent Business Expenses</h3>
-            <button onClick={() => navigate("/expenses")} className="text-xs font-medium text-[#2563EB] hover:underline">
-              View All
-            </button>
-          </div>
-          <div className="divide-y divide-[#E2E8F0]">
-            {data.recent_expenses.length === 0 ? (
-              <p className="p-5 text-xs text-[#64748B]">No business expenses recorded yet.</p>
-            ) : (
-              data.recent_expenses.map((e) => (
-                <div key={e.id} className="px-5 py-3 flex items-center justify-between text-xs">
-                  <div>
-                    <p className="font-semibold text-[#172B4D]">{e.category}</p>
-                    <p className="text-[#64748B] mt-0.5">
-                      {e.description} • {formatDate(e.expense_date)}
-                    </p>
-                  </div>
-                  <p className="font-semibold text-[#DC2626]">{formatINR(e.amount)}</p>
                 </div>
               ))
             )}
@@ -450,30 +313,6 @@ export function DashboardPage() {
                   </div>
                 ))}
               </>
-            )}
-          </div>
-        </div>
-
-        <div className="fp-card overflow-hidden">
-          <div className="px-5 py-3.5 border-b border-[#E2E8F0] flex items-center justify-between">
-            <h3 className="text-sm font-semibold text-[#172B4D]">Pending Customer Payments</h3>
-            <button onClick={() => navigate("/payments")} className="text-xs font-medium text-[#2563EB] hover:underline">
-              Collect
-            </button>
-          </div>
-          <div className="divide-y divide-[#E2E8F0]">
-            {data.pending_customer_payments_list.length === 0 ? (
-              <p className="p-5 text-xs text-[#64748B]">No pending customer receivables.</p>
-            ) : (
-              data.pending_customer_payments_list.map((p) => (
-                <div key={p.trip_id} className="px-5 py-3 flex items-center justify-between text-xs">
-                  <div>
-                    <p className="font-semibold text-[#172B4D]">{p.customer_name}</p>
-                    <p className="text-[#64748B]">{p.trip_code}</p>
-                  </div>
-                  <p className="font-semibold text-[#D97706]">{formatINR(p.remaining_balance)}</p>
-                </div>
-              ))
             )}
           </div>
         </div>

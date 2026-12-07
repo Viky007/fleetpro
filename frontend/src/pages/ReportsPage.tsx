@@ -1,13 +1,25 @@
 import { useEffect, useState } from "react";
-import { FileDown, FileSpreadsheet, FileText } from "lucide-react";
+import { FileDown, FileSpreadsheet, FileText, Truck, UserCheck, Fuel, Wrench, Wallet } from "lucide-react";
 import { api, ApiError } from "../lib/api";
+import { formatINR } from "../lib/format";
 import { useToast } from "../context/ToastContext";
+import { StatCard } from "../components/ui/StatCard";
+import { Badge } from "../components/ui/Badge";
 import { PageSkeleton } from "../components/ui/Skeleton";
 
-interface CatalogItem {
-  id: string;
-  name: string;
-  category: string;
+interface ReportSummary {
+  total_vehicles: number;
+  active_drivers: number;
+  total_drivers: number;
+  fuel_entries: number;
+  fuel_total: number;
+  maintenance_entries: number;
+  maintenance_total: number;
+  salary_entries: number;
+  salary_gross_total: number;
+  salary_paid_total: number;
+  salary_pending_total: number;
+  grand_total_spend: number;
 }
 
 interface ReportResponse {
@@ -17,17 +29,19 @@ interface ReportResponse {
   end_date: string;
   columns: string[];
   rows: Array<Array<string | number>>;
+  summary: ReportSummary;
 }
+
+const SECTION_TABS = ["All", "Vehicle", "Driver", "Fuel", "Maintenance", "Salary"] as const;
 
 export function ReportsPage() {
   const { showToast } = useToast();
-  const [catalog, setCatalog] = useState<CatalogItem[]>([]);
-  const [selectedReport, setSelectedReport] = useState("profit_loss");
   const [period, setPeriod] = useState("this_month");
   const [startDate, setStartDate] = useState("");
   const [endDate, setEndDate] = useState("");
   const [vehicleId, setVehicleId] = useState("");
   const [driverId, setDriverId] = useState("");
+  const [activeSection, setActiveSection] = useState<(typeof SECTION_TABS)[number]>("All");
 
   const [vehicles, setVehicles] = useState<Array<{ id: number; registration_number: string }>>([]);
   const [drivers, setDrivers] = useState<Array<{ id: number; full_name: string }>>([]);
@@ -36,12 +50,10 @@ export function ReportsPage() {
 
   useEffect(() => {
     Promise.all([
-      api.get<CatalogItem[]>("/reports/catalog"),
       api.get<Array<{ id: number; registration_number: string }>>("/vehicles"),
       api.get<Array<{ id: number; full_name: string }>>("/drivers"),
     ])
-      .then(([cat, v, d]) => {
-        setCatalog(cat);
+      .then(([v, d]) => {
         setVehicles(v);
         setDrivers(d);
       })
@@ -63,7 +75,7 @@ export function ReportsPage() {
     if (period === "custom" && (!startDate || !endDate)) return;
     setLoading(true);
     try {
-      const res = await api.get<ReportResponse>(`/reports/${selectedReport}?${buildQuery()}`);
+      const res = await api.get<ReportResponse>(`/reports/fleet_summary?${buildQuery()}`);
       setReport(res);
     } catch (err) {
       showToast(err instanceof ApiError ? err.message : "Failed to load report", "error");
@@ -74,14 +86,14 @@ export function ReportsPage() {
 
   useEffect(() => {
     loadReport();
-  }, [selectedReport, period, startDate, endDate, vehicleId, driverId]);
+  }, [period, startDate, endDate, vehicleId, driverId]);
 
   const handleExport = async (fmt: "pdf" | "excel" | "csv") => {
     try {
       const ext = fmt === "excel" ? "xlsx" : fmt;
       await api.download(
-        `/reports/${selectedReport}/export?format=${fmt}&${buildQuery()}`,
-        `FleetPro_${selectedReport}.${ext}`
+        `/reports/fleet_summary/export?format=${fmt}&${buildQuery()}`,
+        `FleetPro_Complete_Report.${ext}`
       );
       showToast(`Exported ${fmt.toUpperCase()} report`, "success");
     } catch (err) {
@@ -89,19 +101,16 @@ export function ReportsPage() {
     }
   };
 
+  const filteredRows =
+    report?.rows.filter((row) => activeSection === "All" || String(row[0]) === activeSection) ?? [];
+
   return (
     <div className="space-y-5">
       <div className="fp-card p-4 space-y-4">
-        <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-5 gap-3">
-          <div className="lg:col-span-2">
-            <label className="fp-label">Report Type</label>
-            <select value={selectedReport} onChange={(e) => setSelectedReport(e.target.value)} className="fp-input">
-              {catalog.map((c) => (
-                <option key={c.id} value={c.id}>
-                  [{c.category}] {c.name}
-                </option>
-              ))}
-            </select>
+        <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-3 items-end">
+          <div>
+            <p className="text-sm font-semibold text-[#172B4D]">Complete Fleet Report</p>
+            <p className="text-xs text-[#64748B]">All vehicles, drivers, fuel, maintenance & salaries in one report</p>
           </div>
           <div>
             <label className="fp-label">Date Period</label>
@@ -146,7 +155,7 @@ export function ReportsPage() {
 
         <div className="flex flex-wrap items-center justify-between gap-3 pt-2 border-t border-[#E2E8F0]">
           <p className="text-xs text-[#64748B]">
-            {report ? `${report.title} (${report.start_date} to ${report.end_date}) • ${report.rows.length} rows` : "Loading..."}
+            {report ? `${report.title} (${report.start_date} to ${report.end_date}) • ${filteredRows.length} rows` : "Loading..."}
           </p>
           <div className="flex items-center gap-2">
             <button onClick={() => handleExport("pdf")} className="fp-btn-primary text-xs">
@@ -162,31 +171,75 @@ export function ReportsPage() {
         </div>
       </div>
 
+      {report?.summary && (
+        <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-5 gap-4">
+          <StatCard label="Vehicles" value={report.summary.total_vehicles} icon={<Truck className="w-5 h-5" />} tone="blue" />
+          <StatCard label="Active Drivers" value={`${report.summary.active_drivers} / ${report.summary.total_drivers}`} icon={<UserCheck className="w-5 h-5" />} tone="slate" />
+          <StatCard label="Fuel Cost" value={formatINR(report.summary.fuel_total)} icon={<Fuel className="w-5 h-5" />} tone="amber" />
+          <StatCard label="Maintenance Cost" value={formatINR(report.summary.maintenance_total)} icon={<Wrench className="w-5 h-5" />} tone="red" />
+          <StatCard label="Total Spend (incl. Salary)" value={formatINR(report.summary.grand_total_spend)} icon={<Wallet className="w-5 h-5" />} tone="blue" />
+        </div>
+      )}
+
       {loading || !report ? (
         <PageSkeleton />
       ) : (
         <div className="fp-card overflow-hidden">
+          <div className="px-4 py-3 border-b border-[#E2E8F0] flex flex-wrap items-center gap-2">
+            {SECTION_TABS.map((sec) => {
+              const count =
+                sec === "All"
+                  ? report.rows.length
+                  : report.rows.filter((r) => String(r[0]) === sec).length;
+              return (
+                <button
+                  key={sec}
+                  onClick={() => setActiveSection(sec)}
+                  className={`px-3 py-1.5 rounded-lg text-xs font-medium transition-colors ${
+                    activeSection === sec
+                      ? "bg-[#2563EB] text-white"
+                      : "bg-[#F1F5F9] text-[#475569] hover:bg-[#E2E8F0]"
+                  }`}
+                >
+                  {sec} ({count})
+                </button>
+              );
+            })}
+          </div>
           <div className="overflow-x-auto">
             <table className="w-full border-collapse">
               <thead>
                 <tr>
                   {report.columns.map((col, idx) => (
-                    <th key={idx} className="fp-th">{col}</th>
+                    <th key={idx} className={`fp-th ${idx === report.columns.length - 1 ? "text-right" : ""}`}>
+                      {col}
+                    </th>
                   ))}
                 </tr>
               </thead>
               <tbody>
-                {report.rows.length === 0 ? (
+                {filteredRows.length === 0 ? (
                   <tr>
                     <td colSpan={report.columns.length} className="fp-td text-center text-xs text-[#64748B] py-8">
                       No records found for the selected filters.
                     </td>
                   </tr>
                 ) : (
-                  report.rows.map((row, rIdx) => (
+                  filteredRows.map((row, rIdx) => (
                     <tr key={rIdx} className="hover:bg-[#F8FAFC] text-xs">
                       {row.map((cell, cIdx) => (
-                        <td key={cIdx} className="fp-td">{String(cell ?? "-")}</td>
+                        <td
+                          key={cIdx}
+                          className={`fp-td ${cIdx === row.length - 1 ? "text-right font-semibold text-[#172B4D]" : ""}`}
+                        >
+                          {cIdx === 0 || cIdx === 5 ? (
+                            <Badge label={String(cell ?? "-")} />
+                          ) : cIdx === row.length - 1 ? (
+                            formatINR(Number(cell ?? 0))
+                          ) : (
+                            String(cell ?? "-")
+                          )}
+                        </td>
                       ))}
                     </tr>
                   ))

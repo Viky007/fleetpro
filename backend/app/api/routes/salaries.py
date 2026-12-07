@@ -388,3 +388,80 @@ def download_salary_receipt(
         media_type="application/pdf",
         headers={"Content-Disposition": f'attachment; filename="SalarySlip_{sr.salary_code}.pdf"'},
     )
+
+
+@router.delete("/{salary_id}")
+def delete_salary_record(
+    salary_id: int,
+    db: Session = Depends(get_db),
+    owner: User = Depends(get_current_owner),
+):
+    sr = db.get(DriverSalaryRecord, salary_id)
+    if not sr:
+        raise HTTPException(status_code=404, detail="Salary record not found")
+
+    # Restore any adjusted advance amounts back to open driver advances (LIFO)
+    to_restore = to_decimal(sr.advance_adjustment)
+    if to_restore > Decimal("0.00"):
+        adjusted_advs = db.scalars(
+            select(DriverAdvance)
+            .where(
+                DriverAdvance.driver_id == sr.driver_id,
+                DriverAdvance.adjusted_amount > Decimal("0.00"),
+            )
+            .order_by(DriverAdvance.advance_date.desc(), DriverAdvance.id.desc())
+        ).all()
+        for adv in adjusted_advs:
+            if to_restore <= Decimal("0.00"):
+                break
+            give_back = min(to_decimal(adv.adjusted_amount), to_restore)
+            adv.adjusted_amount = to_decimal(adv.adjusted_amount) - give_back
+            adv.remaining_amount = to_decimal(adv.remaining_amount) + give_back
+            to_restore -= give_back
+
+    payments_count = len(sr.payments)
+    summary = (
+        f"Deleted salary record {sr.salary_code} ({sr.salary_month}, "
+        f"paid INR {sr.paid_amount}, {payments_count} payment(s) removed)"
+    )
+    db.delete(sr)
+    log_audit(
+        db,
+        user_id=owner.id,
+        action="DELETE",
+        entity_type="driver_salary",
+        entity_id=salary_id,
+        summary=summary,
+    )
+    db.commit()
+    return {"message": "Salary record and linked payments deleted successfully"}
+
+
+@router.delete("/advances/{advance_id}")
+def delete_driver_advance(
+    advance_id: int,
+    db: Session = Depends(get_db),
+    owner: User = Depends(get_current_owner),
+):
+    adv = db.get(DriverAdvance, advance_id)
+    if not adv:
+        raise HTTPException(status_code=404, detail="Advance record not found")
+
+    if to_decimal(adv.adjusted_amount) > Decimal("0.00"):
+        raise HTTPException(
+            status_code=status.HTTP_409_CONFLICT,
+            detail="Advance has already been adjusted against a salary record and cannot be deleted.",
+        )
+
+    summary = f"Deleted driver advance {adv.advance_code} (INR {adv.amount})"
+    db.delete(adv)
+    log_audit(
+        db,
+        user_id=owner.id,
+        action="DELETE",
+        entity_type="driver_advance",
+        entity_id=advance_id,
+        summary=summary,
+    )
+    db.commit()
+    return {"message": "Advance deleted successfully"}

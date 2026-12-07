@@ -14,7 +14,6 @@ interface FuelRecordItem {
   vehicle_id: number;
   vehicle_label: string;
   trip_id?: number | null;
-  trip_code?: string | null;
   fuel_date: string;
   fuel_type: string;
   litres: number;
@@ -23,7 +22,6 @@ interface FuelRecordItem {
   odometer: number;
   fuel_station?: string | null;
   receipt_path?: string | null;
-  included_in_trip_expense: boolean;
 }
 
 interface FuelResponse {
@@ -48,33 +46,28 @@ export function FuelPage() {
   const { showToast } = useToast();
   const [data, setData] = useState<FuelResponse | null>(null);
   const [vehicles, setVehicles] = useState<Array<{ id: number; registration_number: string; vehicle_name: string; current_odometer: number }>>([]);
-  const [bookings, setBookings] = useState<Array<{ id: number; trip?: { id: number; trip_code: string } | null }>>([]);
   const [loading, setLoading] = useState(true);
   const [filterVehicle, setFilterVehicle] = useState("");
   const [modalOpen, setModalOpen] = useState(false);
 
   const [vehicleId, setVehicleId] = useState("");
-  const [tripId, setTripId] = useState("");
   const [fuelDate, setFuelDate] = useState(new Date().toISOString().slice(0, 10));
   const [fuelType, setFuelType] = useState("Diesel");
   const [litres, setLitres] = useState("40");
   const [pricePerLitre, setPricePerLitre] = useState("94.50");
   const [odometer, setOdometer] = useState("0");
   const [station, setStation] = useState("");
-  const [includedInTrip, setIncludedInTrip] = useState(false);
 
   const loadData = async () => {
     setLoading(true);
     try {
       const qs = filterVehicle ? `?vehicle_id=${filterVehicle}` : "";
-      const [res, vList, bList] = await Promise.all([
+      const [res, vList] = await Promise.all([
         api.get<FuelResponse>(`/fuel${qs}`),
         api.get<Array<{ id: number; registration_number: string; vehicle_name: string; current_odometer: number }>>("/vehicles"),
-        api.get<Array<{ id: number; trip?: { id: number; trip_code: string } | null }>>("/bookings"),
       ]);
       setData(res);
       setVehicles(vList);
-      setBookings(bList);
     } catch (err) {
       showToast(err instanceof ApiError ? err.message : "Failed to load fuel records", "error");
     } finally {
@@ -90,13 +83,11 @@ export function FuelPage() {
     const first = vehicles[0];
     setVehicleId(first ? String(first.id) : "");
     setOdometer(first ? String(first.current_odometer) : "0");
-    setTripId("");
     setFuelDate(new Date().toISOString().slice(0, 10));
     setFuelType("Diesel");
     setLitres("40");
     setPricePerLitre("94.50");
     setStation("");
-    setIncludedInTrip(false);
     setModalOpen(true);
   };
 
@@ -105,14 +96,12 @@ export function FuelPage() {
     try {
       await api.post("/fuel", {
         vehicle_id: Number(vehicleId),
-        trip_id: tripId ? Number(tripId) : null,
         fuel_date: fuelDate,
         fuel_type: fuelType,
         litres: Number(litres),
         price_per_litre: Number(pricePerLitre),
         odometer: Number(odometer),
         fuel_station: station || null,
-        included_in_trip_expense: includedInTrip,
       });
       showToast("Fuel entry recorded", "success");
       setModalOpen(false);
@@ -146,7 +135,6 @@ export function FuelPage() {
 
   if (loading && !data) return <PageSkeleton />;
 
-  const trips = bookings.filter((b) => b.trip).map((b) => b.trip!);
   const totalPreview = (Number(litres || 0) * Number(pricePerLitre || 0)).toFixed(2);
 
   return (
@@ -190,7 +178,6 @@ export function FuelPage() {
                   <th className="fp-th text-right">Litres × Rate</th>
                   <th className="fp-th text-right">Total Cost</th>
                   <th className="fp-th text-right">Odometer</th>
-                  <th className="fp-th">Trip Link</th>
                   <th className="fp-th text-right">Receipt / Actions</th>
                 </tr>
               </thead>
@@ -208,11 +195,6 @@ export function FuelPage() {
                     <td className="fp-td text-right">{r.litres} L × {formatINR(r.price_per_litre)}</td>
                     <td className="fp-td text-right font-semibold text-[#D97706]">{formatINR(r.total_amount)}</td>
                     <td className="fp-td text-right">{r.odometer.toLocaleString()} km</td>
-                    <td className="fp-td">
-                      {r.trip_code ? (
-                        <span>{r.trip_code} {r.included_in_trip_expense && <span className="text-[10px] text-[#64748B]">(In Trip Exp)</span>}</span>
-                      ) : "-"}
-                    </td>
                     <td className="fp-td text-right">
                       <div className="inline-flex items-center gap-2">
                         {r.receipt_path ? (
@@ -283,26 +265,11 @@ export function FuelPage() {
               <label className="fp-label">Price per Litre (₹) *</label>
               <input required type="number" step="0.01" min="0.1" value={pricePerLitre} onChange={(e) => setPricePerLitre(e.target.value)} className="fp-input" />
             </div>
-            <div>
+            <div className="sm:col-span-2">
               <label className="fp-label">Fuel Station</label>
               <input value={station} onChange={(e) => setStation(e.target.value)} className="fp-input" placeholder="IndianOil Highway" />
             </div>
-            <div>
-              <label className="fp-label">Linked Trip (Optional)</label>
-              <select value={tripId} onChange={(e) => setTripId(e.target.value)} className="fp-input">
-                <option value="">None (Standalone)</option>
-                {trips.map((t) => (
-                  <option key={t.id} value={t.id}>{t.trip_code}</option>
-                ))}
-              </select>
-            </div>
           </div>
-          {tripId && (
-            <label className="flex items-center gap-2 text-xs text-[#475569] cursor-pointer">
-              <input type="checkbox" checked={includedInTrip} onChange={(e) => setIncludedInTrip(e.target.checked)} />
-              Already included in Trip Direct Fuel Expense (prevents double-counting in P&L)
-            </label>
-          )}
           <div className="p-3 rounded-lg bg-[#EFF6FF] border border-blue-200 text-xs flex justify-between">
             <span className="text-[#64748B]">Calculated Total Fuel Amount:</span>
             <strong className="text-[#174EA6]">{formatINR(totalPreview)}</strong>

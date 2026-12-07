@@ -209,25 +209,31 @@ def generate_report_pdf(
     styles = getSampleStyleSheet()
     title_style = ParagraphStyle("Title", parent=styles["Heading1"], textColor=DARK_BLUE, fontSize=15, spaceAfter=4)
     sub_style = ParagraphStyle("Sub", parent=styles["Normal"], textColor=TEXT_MUTED, fontSize=9, spaceAfter=10)
+    cell_style = ParagraphStyle("Cell", parent=styles["Normal"], textColor=TEXT_MAIN, fontSize=7.5, leading=9.5)
+    head_style = ParagraphStyle("Head", parent=styles["Normal"], textColor=colors.white, fontName="Helvetica-Bold", fontSize=8, leading=10)
 
     elements = [
         Paragraph(f"FleetPro - {title}", title_style),
         Paragraph(subtitle, sub_style),
     ]
 
-    table_data = [list(columns)] + [[str(cell if cell is not None else "-") for cell in row] for row in rows]
-    tbl = Table(table_data, repeatRows=1)
+    header_row = [Paragraph(str(c), head_style) for c in columns]
+    body_rows = [
+        [Paragraph(str(cell if cell is not None else "-"), cell_style) for cell in row]
+        for row in rows
+    ]
+    table_data = [header_row] + body_rows
+    col_widths = [22 * mm, 22 * mm, 24 * mm, 44 * mm, 105 * mm, 26 * mm, 30 * mm] if len(columns) == 7 else None
+    tbl = Table(table_data, colWidths=col_widths, repeatRows=1)
     tbl.setStyle(
         TableStyle(
             [
                 ("BACKGROUND", (0, 0), (-1, 0), PRIMARY_BLUE),
                 ("TEXTCOLOR", (0, 0), (-1, 0), colors.white),
-                ("FONTNAME", (0, 0), (-1, 0), "Helvetica-Bold"),
-                ("FONTSIZE", (0, 0), (-1, -1), 8),
                 ("ROWBACKGROUNDS", (0, 1), (-1, -1), [colors.white, LIGHT_BLUE]),
                 ("GRID", (0, 0), (-1, -1), 0.4, BORDER_GRAY),
                 ("PADDING", (0, 0), (-1, -1), 5),
-                ("VALIGN", (0, 0), (-1, -1), "MIDDLE"),
+                ("VALIGN", (0, 0), (-1, -1), "TOP"),
             ]
         )
     )

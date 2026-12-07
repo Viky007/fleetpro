@@ -5,7 +5,6 @@ from typing import List, Tuple
 from sqlalchemy import select
 from sqlalchemy.orm import Session
 
-from app.models.booking import Trip
 from app.models.driver import Driver
 from app.models.finance import DriverSalaryRecord
 from app.models.system import AppSetting, Notification
@@ -209,25 +208,6 @@ def sync_notifications(db: Session) -> List[Notification]:
                 entity_id=d.id,
                 due_date=None,
             )
-
-    pending_trips = db.scalars(
-        select(Trip).where(Trip.remaining_balance > Decimal("0.00"), Trip.status == "Completed")
-    ).all()
-    for t in pending_trips:
-        alert_key = f"trip:{t.id}:payment_pending"
-        active_keys.add(alert_key)
-        cust_name = t.customer.name if t.customer else f"Customer #{t.customer_id}"
-        _upsert_notification(
-            db,
-            alert_key=alert_key,
-            category="Payment Pending",
-            severity="warning",
-            title=f"Customer Payment Pending: {t.trip_code}",
-            message=f"{cust_name} owes ₹{t.remaining_balance:,.2f} for trip {t.trip_code}.",
-            entity_type="trip",
-            entity_id=t.id,
-            due_date=t.completed_at.date() if t.completed_at else today,
-        )
 
     pending_salaries = db.scalars(
         select(DriverSalaryRecord).where(DriverSalaryRecord.pending_amount > Decimal("0.00"))

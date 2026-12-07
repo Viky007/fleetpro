@@ -1,3 +1,4 @@
+from collections import defaultdict
 from datetime import date
 from decimal import Decimal
 from typing import Optional
@@ -11,8 +12,9 @@ from app.core.cache import cached_call
 from app.core.database import get_db, get_read_db
 from app.core.storage import save_upload_file
 from app.models.base import to_decimal
-from app.models.booking import Trip
+from app.models.booking import Booking, Trip, TripExpense, TripPayment
 from app.models.driver import Driver
+from app.models.finance import BusinessExpense, FinancialAdjustment
 from app.models.operations import FuelRecord, MaintenanceRecord
 from app.models.user import User
 from app.models.vehicle import Vehicle, VehicleDocument, VehicleFinance
@@ -26,7 +28,6 @@ from app.schemas.vehicle import (
 )
 from app.services.audit_service import log_audit
 from app.services.code_generator import generate_code
-from app.services.pnl_service import compute_pnl_summary
 
 router = APIRouter(prefix="/vehicles", tags=["Vehicles"])
 
@@ -91,17 +92,30 @@ def list_vehicles(
             stmt = stmt.where(Vehicle.status == status_filter)
 
         vehicles = db.scalars(stmt).all()
-        pnl = compute_pnl_summary(db, date(2000, 1, 1), date.today())
-        by_vid = {item["vehicle_id"]: item for item in pnl["vehicle_breakdown"]}
+        vehicle_ids = [v.id for v in vehicles]
+
+        fuel_by_vid: dict[int, Decimal] = defaultdict(lambda: Decimal("0.00"))
+        maint_by_vid: dict[int, Decimal] = defaultdict(lambda: Decimal("0.00"))
+
+        if vehicle_ids:
+            for fr in db.scalars(select(FuelRecord).where(FuelRecord.vehicle_id.in_(vehicle_ids))).all():
+                fuel_by_vid[fr.vehicle_id] += to_decimal(fr.total_amount)
+            for mr in db.scalars(
+                select(MaintenanceRecord).where(
+                    MaintenanceRecord.vehicle_id.in_(vehicle_ids),
+                    MaintenanceRecord.status != "Cancelled",
+                )
+            ).all():
+                maint_by_vid[mr.vehicle_id] += to_decimal(mr.total_cost)
 
         results = []
         for v in vehicles:
             data = VehicleOut.model_validate(v).model_dump()
-            metrics = by_vid.get(v.id, {})
-            data["total_revenue"] = metrics.get("revenue", 0.0)
-            data["total_expenses"] = metrics.get("total_expenses", 0.0)
-            data["total_profit"] = metrics.get("profit", 0.0)
-            data["trips_count"] = metrics.get("trips_count", 0)
+            f_cost = fuel_by_vid[v.id]
+            m_cost = maint_by_vid[v.id]
+            data["fuel_cost"] = float(f_cost)
+            data["maintenance_cost"] = float(m_cost)
+            data["total_expenses"] = float(f_cost + m_cost)
             results.append(data)
         return results
 
@@ -171,19 +185,13 @@ def create_vehicle(
 @router.get("/{vehicle_id}")
 def get_vehicle_details(
     vehicle_id: int,
-    db: Session = Depends(get_db),
+    db: Session = Depends(get_read_db),
     _: User = Depends(get_current_owner),
 ):
     vehicle = db.get(Vehicle, vehicle_id)
     if not vehicle:
         raise HTTPException(status_code=404, detail="Vehicle not found")
 
-    pnl = compute_pnl_summary(db, date(2000, 1, 1), date.today(), vehicle_id=vehicle_id)
-    v_metrics = pnl["vehicle_breakdown"][0] if pnl["vehicle_breakdown"] else {}
-
-    trips = db.scalars(
-        select(Trip).where(Trip.vehicle_id == vehicle_id).order_by(Trip.id.desc())
-    ).all()
     fuel_history = db.scalars(
         select(FuelRecord).where(FuelRecord.vehicle_id == vehicle_id).order_by(FuelRecord.fuel_date.desc())
     ).all()
@@ -198,37 +206,20 @@ def get_vehicle_details(
         .order_by(VehicleDocument.id.desc())
     ).all()
 
+    fuel_cost = sum((to_decimal(f.total_amount) for f in fuel_history), Decimal("0.00"))
+    maint_cost = sum(
+        (to_decimal(m.total_cost) for m in maintenance_history if m.status != "Cancelled"),
+        Decimal("0.00"),
+    )
+
     return {
         "vehicle": VehicleOut.model_validate(vehicle),
-        "financial_summary": {
-            "total_revenue": v_metrics.get("revenue", 0.0),
-            "fuel_cost": v_metrics.get("fuel_cost", 0.0),
-            "maintenance_cost": v_metrics.get("maintenance_cost", 0.0),
-            "direct_trip_expenses": v_metrics.get("direct_trip_expenses", 0.0),
-            "other_vehicle_expenses": v_metrics.get("other_vehicle_expenses", 0.0),
-            "depreciation": v_metrics.get("depreciation", 0.0),
-            "total_operating_expenses": v_metrics.get("total_expenses", 0.0),
-            "total_profit": v_metrics.get("profit", 0.0),
-            "completed_trips": v_metrics.get("trips_count", 0),
+        "expense_summary": {
+            "fuel_cost": float(fuel_cost),
+            "maintenance_cost": float(maint_cost),
+            "total_expenses": float(fuel_cost + maint_cost),
         },
         "documents": [VehicleDocumentOut.model_validate(d) for d in docs],
-        "trip_history": [
-            {
-                "id": t.id,
-                "trip_code": t.trip_code,
-                "customer_name": t.customer.name if t.customer else "-",
-                "driver_name": t.driver.full_name if t.driver else "-",
-                "route": f"{t.booking.pickup_location} -> {t.booking.destination}" if t.booking else "-",
-                "total_distance_km": t.total_distance_km,
-                "actual_trip_amount": float(t.actual_trip_amount),
-                "direct_expenses_total": float(t.direct_expenses_total),
-                "trip_contribution": float(t.trip_contribution),
-                "status": t.status,
-                "completed_at": t.completed_at,
-                "started_at": t.started_at,
-            }
-            for t in trips
-        ],
         "fuel_history": [
             {
                 "id": f.id,
@@ -440,3 +431,80 @@ def delete_vehicle_document(
     )
     db.commit()
     return {"message": "Document deleted"}
+
+
+@router.delete("/{vehicle_id}")
+def delete_vehicle(
+    vehicle_id: int,
+    db: Session = Depends(get_db),
+    owner: User = Depends(get_current_owner),
+):
+    vehicle = db.get(Vehicle, vehicle_id)
+    if not vehicle:
+        raise HTTPException(status_code=404, detail="Vehicle not found")
+
+    # 1. Clear fuel_record_id links and delete fuel records for this vehicle
+    fuel_records = db.scalars(select(FuelRecord).where(FuelRecord.vehicle_id == vehicle_id)).all()
+    fuel_ids = [f.id for f in fuel_records]
+    if fuel_ids:
+        linked_texps = db.scalars(
+            select(TripExpense).where(TripExpense.fuel_record_id.in_(fuel_ids))
+        ).all()
+        for te in linked_texps:
+            te.fuel_record_id = None
+        for fr in fuel_records:
+            db.delete(fr)
+
+    # 2. Delete maintenance records for this vehicle
+    maint_records = db.scalars(
+        select(MaintenanceRecord).where(MaintenanceRecord.vehicle_id == vehicle_id)
+    ).all()
+    for mr in maint_records:
+        db.delete(mr)
+
+    # 3. Delete trips and bookings linked to this vehicle (including payments & trip expenses)
+    trips = db.scalars(select(Trip).where(Trip.vehicle_id == vehicle_id)).all()
+    trip_ids = [t.id for t in trips]
+    if trip_ids:
+        for fr in db.scalars(select(FuelRecord).where(FuelRecord.trip_id.in_(trip_ids))).all():
+            fr.trip_id = None
+        for t in trips:
+            db.delete(t)
+        db.flush()
+
+    bookings = db.scalars(select(Booking).where(Booking.vehicle_id == vehicle_id)).all()
+    booking_ids = [b.id for b in bookings]
+    if booking_ids:
+        booking_payments = db.scalars(
+            select(TripPayment).where(TripPayment.booking_id.in_(booking_ids))
+        ).all()
+        for bp in booking_payments:
+            db.delete(bp)
+        for b in bookings:
+            db.delete(b)
+
+    # 4. Unlink general business expenses & financial adjustments so business ledger stays intact
+    for be in db.scalars(select(BusinessExpense).where(BusinessExpense.vehicle_id == vehicle_id)).all():
+        be.vehicle_id = None
+    for adj in db.scalars(
+        select(FinancialAdjustment).where(FinancialAdjustment.vehicle_id == vehicle_id)
+    ).all():
+        adj.vehicle_id = None
+
+    db.flush()
+
+    summary = (
+        f"Deleted vehicle {vehicle.vehicle_code} ({vehicle.registration_number}) "
+        f"[bookings={len(bookings)}, trips={len(trips)}, fuel={len(fuel_records)}, maintenance={len(maint_records)}]"
+    )
+    db.delete(vehicle)
+    log_audit(
+        db,
+        user_id=owner.id,
+        action="DELETE",
+        entity_type="vehicle",
+        entity_id=vehicle_id,
+        summary=summary,
+    )
+    db.commit()
+    return {"message": "Vehicle and linked vehicle records deleted successfully"}

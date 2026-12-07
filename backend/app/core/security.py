@@ -1,22 +1,46 @@
+import base64
+import hashlib
+import hmac
+import secrets
 from datetime import datetime, timedelta, timezone
 from typing import Any, Optional
 
-import bcrypt
 import jwt
 
 from app.core.config import get_settings
 
 settings = get_settings()
 
+try:
+    import bcrypt as _bcrypt  # type: ignore
+except Exception:
+    _bcrypt = None
+
 
 def hash_password(password: str) -> str:
-    salt = bcrypt.gensalt(rounds=12)
-    return bcrypt.hashpw(password.encode("utf-8"), salt).decode("utf-8")
+    salt = secrets.token_bytes(16)
+    dk = hashlib.scrypt(password.encode("utf-8"), salt=salt, n=16384, r=8, p=1, dklen=32)
+    return f"scrypt$16384$8$1${base64.b64encode(salt).decode()}${base64.b64encode(dk).decode()}"
 
 
 def verify_password(plain_password: str, hashed_password: str) -> bool:
     try:
-        return bcrypt.checkpw(plain_password.encode("utf-8"), hashed_password.encode("utf-8"))
+        if hashed_password.startswith("scrypt$"):
+            _, n_s, r_s, p_s, salt_b64, dk_b64 = hashed_password.split("$", 5)
+            salt = base64.b64decode(salt_b64)
+            expected = base64.b64decode(dk_b64)
+            actual = hashlib.scrypt(
+                plain_password.encode("utf-8"),
+                salt=salt,
+                n=int(n_s),
+                r=int(r_s),
+                p=int(p_s),
+                dklen=len(expected),
+            )
+            return hmac.compare_digest(actual, expected)
+        if _bcrypt is not None:
+            return _bcrypt.checkpw(plain_password.encode("utf-8"), hashed_password.encode("utf-8"))
+        return False
     except Exception:
         return False
 

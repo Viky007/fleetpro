@@ -7,16 +7,11 @@ from fastapi.middleware.gzip import GZipMiddleware
 
 from app.api.routes import (
     auth,
-    bookings,
-    customers,
     dashboard,
     drivers,
-    expenses,
     fuel,
     maintenance,
     notifications,
-    payments,
-    pnl,
     reports,
     salaries,
     settings as settings_routes,
@@ -71,14 +66,9 @@ app.include_router(auth.router, prefix="/api")
 app.include_router(dashboard.router, prefix="/api")
 app.include_router(vehicles.router, prefix="/api")
 app.include_router(drivers.router, prefix="/api")
-app.include_router(customers.router, prefix="/api")
-app.include_router(bookings.router, prefix="/api")
-app.include_router(payments.router, prefix="/api")
 app.include_router(fuel.router, prefix="/api")
 app.include_router(maintenance.router, prefix="/api")
 app.include_router(salaries.router, prefix="/api")
-app.include_router(expenses.router, prefix="/api")
-app.include_router(pnl.router, prefix="/api")
 app.include_router(reports.router, prefix="/api")
 app.include_router(notifications.router, prefix="/api")
 app.include_router(settings_routes.router, prefix="/api")

@@ -86,24 +86,17 @@ interface VehicleItem {
     emi_amount: number;
     emi_due_day?: number | null;
   } | null;
-  total_revenue: number;
+  fuel_cost: number;
+  maintenance_cost: number;
   total_expenses: number;
-  total_profit: number;
-  trips_count: number;
 }
 
 interface VehicleDetailResponse {
   vehicle: VehicleItem;
-  financial_summary: {
-    total_revenue: number;
+  expense_summary: {
     fuel_cost: number;
     maintenance_cost: number;
-    direct_trip_expenses: number;
-    other_vehicle_expenses: number;
-    depreciation: number;
-    total_operating_expenses: number;
-    total_profit: number;
-    completed_trips: number;
+    total_expenses: number;
   };
   documents: Array<{
     id: number;
@@ -112,17 +105,6 @@ interface VehicleDetailResponse {
     expiry_date?: string | null;
     file_path: string;
     original_filename: string;
-  }>;
-  trip_history: Array<{
-    id: number;
-    trip_code: string;
-    customer_name: string;
-    driver_name: string;
-    route: string;
-    total_distance_km: number;
-    actual_trip_amount: number;
-    trip_contribution: number;
-    status: string;
   }>;
   fuel_history: Array<{
     id: number;
@@ -156,6 +138,7 @@ export function VehiclesPage() {
   const [detailData, setDetailData] = useState<VehicleDetailResponse | null>(null);
   const [detailOpen, setDetailOpen] = useState(false);
   const [deactivateTarget, setDeactivateTarget] = useState<VehicleItem | null>(null);
+  const [deleteTarget, setDeleteTarget] = useState<VehicleItem | null>(null);
 
   // Document upload state
   const [docType, setDocType] = useState("Insurance");
@@ -339,6 +322,19 @@ export function VehiclesPage() {
     }
   };
 
+  const handleDeleteVehicle = async () => {
+    if (!deleteTarget) return;
+    try {
+      await api.del(`/vehicles/${deleteTarget.id}`);
+      showToast("Vehicle deleted permanently", "success");
+      setDeleteTarget(null);
+      loadData();
+    } catch (err) {
+      showToast(err instanceof ApiError ? err.message : "Cannot delete vehicle", "error");
+      setDeleteTarget(null);
+    }
+  };
+
   const handleUploadImage = async (vehicleId: number, file: File) => {
     const fd = new FormData();
     fd.append("file", file);
@@ -456,9 +452,9 @@ export function VehiclesPage() {
                   <th className="fp-th">Type & Odometer</th>
                   <th className="fp-th">Assigned Driver</th>
                   <th className="fp-th">Status</th>
-                  <th className="fp-th text-right">Revenue</th>
-                  <th className="fp-th text-right">Expenses</th>
-                  <th className="fp-th text-right">Net Profit</th>
+                  <th className="fp-th text-right">Fuel Cost</th>
+                  <th className="fp-th text-right">Maintenance</th>
+                  <th className="fp-th text-right">Total Expenses</th>
                   <th className="fp-th text-right">Actions</th>
                 </tr>
               </thead>
@@ -485,18 +481,14 @@ export function VehiclesPage() {
                     <td className="fp-td">
                       <Badge label={v.status} />
                     </td>
-                    <td className="fp-td text-right font-medium text-[#16A34A]">
-                      {formatINR(v.total_revenue)}
+                    <td className="fp-td text-right font-medium text-[#D97706]">
+                      {formatINR(v.fuel_cost)}
                     </td>
-                    <td className="fp-td text-right font-medium text-[#DC2626]">
+                    <td className="fp-td text-right font-medium text-[#475569]">
+                      {formatINR(v.maintenance_cost)}
+                    </td>
+                    <td className="fp-td text-right font-semibold text-[#DC2626]">
                       {formatINR(v.total_expenses)}
-                    </td>
-                    <td
-                      className={`fp-td text-right font-semibold ${
-                        v.total_profit >= 0 ? "text-[#172B4D]" : "text-[#DC2626]"
-                      }`}
-                    >
-                      {formatINR(v.total_profit)}
                     </td>
                     <td className="fp-td text-right">
                       <div className="inline-flex items-center gap-1">
@@ -520,6 +512,13 @@ export function VehiclesPage() {
                           className="p-1.5 rounded-lg text-[#F59E0B] hover:bg-amber-50"
                         >
                           <Power className="w-4 h-4" />
+                        </button>
+                        <button
+                          onClick={() => setDeleteTarget(v)}
+                          title="Delete Vehicle"
+                          className="p-1.5 rounded-lg text-[#DC2626] hover:bg-red-50"
+                        >
+                          <Trash2 className="w-4 h-4" />
                         </button>
                       </div>
                     </td>
@@ -696,23 +695,19 @@ export function VehiclesPage() {
       >
         {detailData && (
           <div className="space-y-6">
-            {/* Financial Summary */}
-            <div className="grid grid-cols-2 sm:grid-cols-4 gap-3">
-              <div className="p-3 rounded-lg bg-[#EFF6FF] border border-blue-100">
-                <p className="text-[11px] text-[#64748B]">Total Revenue</p>
-                <p className="text-base font-bold text-[#174EA6]">{formatINR(detailData.financial_summary.total_revenue)}</p>
-              </div>
-              <div className="p-3 rounded-lg bg-red-50 border border-red-100">
-                <p className="text-[11px] text-[#64748B]">Operating Expenses</p>
-                <p className="text-base font-bold text-[#DC2626]">{formatINR(detailData.financial_summary.total_operating_expenses)}</p>
-              </div>
-              <div className="p-3 rounded-lg bg-emerald-50 border border-emerald-100">
-                <p className="text-[11px] text-[#64748B]">Net Profit</p>
-                <p className="text-base font-bold text-[#16A34A]">{formatINR(detailData.financial_summary.total_profit)}</p>
+            {/* Expense Summary */}
+            <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
+              <div className="p-3 rounded-lg bg-amber-50 border border-amber-100">
+                <p className="text-[11px] text-[#64748B]">Fuel Cost</p>
+                <p className="text-base font-bold text-[#D97706]">{formatINR(detailData.expense_summary.fuel_cost)}</p>
               </div>
               <div className="p-3 rounded-lg bg-[#F8FAFC] border border-[#E2E8F0]">
-                <p className="text-[11px] text-[#64748B]">Completed Trips</p>
-                <p className="text-base font-bold text-[#172B4D]">{detailData.financial_summary.completed_trips}</p>
+                <p className="text-[11px] text-[#64748B]">Maintenance Cost</p>
+                <p className="text-base font-bold text-[#172B4D]">{formatINR(detailData.expense_summary.maintenance_cost)}</p>
+              </div>
+              <div className="p-3 rounded-lg bg-red-50 border border-red-100">
+                <p className="text-[11px] text-[#64748B]">Total Expenses</p>
+                <p className="text-base font-bold text-[#DC2626]">{formatINR(detailData.expense_summary.total_expenses)}</p>
               </div>
             </div>
 
@@ -728,10 +723,9 @@ export function VehiclesPage() {
               </div>
               <div className="p-4 rounded-lg border border-[#E2E8F0] space-y-2">
                 <h4 className="font-semibold text-[#172B4D] text-sm">Expense Breakdown & Photo</h4>
-                <div className="flex justify-between"><span className="text-[#64748B]">Fuel Cost:</span><span>{formatINR(detailData.financial_summary.fuel_cost)}</span></div>
-                <div className="flex justify-between"><span className="text-[#64748B]">Maintenance Cost:</span><span>{formatINR(detailData.financial_summary.maintenance_cost)}</span></div>
-                <div className="flex justify-between"><span className="text-[#64748B]">Direct Trip Exp:</span><span>{formatINR(detailData.financial_summary.direct_trip_expenses)}</span></div>
-                <div className="flex justify-between"><span className="text-[#64748B]">Depreciation:</span><span>{formatINR(detailData.financial_summary.depreciation)}</span></div>
+                <div className="flex justify-between"><span className="text-[#64748B]">Fuel Cost:</span><span>{formatINR(detailData.expense_summary.fuel_cost)}</span></div>
+                <div className="flex justify-between"><span className="text-[#64748B]">Maintenance Cost:</span><span>{formatINR(detailData.expense_summary.maintenance_cost)}</span></div>
+                <div className="flex justify-between font-semibold"><span className="text-[#172B4D]">Total Expenses:</span><span className="text-[#DC2626]">{formatINR(detailData.expense_summary.total_expenses)}</span></div>
                 <div className="pt-2">
                   <label className="fp-btn-secondary text-xs cursor-pointer">
                     <Upload className="w-3.5 h-3.5" /> Upload Vehicle Photo
@@ -812,28 +806,11 @@ export function VehiclesPage() {
               )}
             </div>
 
-            {/* Trip / Fuel / Maintenance Mini Tables */}
+            {/* Maintenance / Fuel Mini Tables */}
             <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
               <div className="border border-[#E2E8F0] rounded-lg p-3">
                 <h4 className="font-semibold text-xs uppercase tracking-wider text-[#64748B] mb-2">
-                  Recent Trips ({detailData.trip_history.length})
-                </h4>
-                <div className="space-y-2 max-h-48 overflow-y-auto text-xs">
-                  {detailData.trip_history.map((t) => (
-                    <div key={t.id} className="flex justify-between border-b border-slate-100 pb-1.5">
-                      <div>
-                        <p className="font-medium text-[#172B4D]">{t.trip_code} • {t.customer_name}</p>
-                        <p className="text-[#64748B]">{t.route} ({t.total_distance_km} km)</p>
-                      </div>
-                      <span className="font-semibold text-[#16A34A]">{formatINR(t.actual_trip_amount)}</span>
-                    </div>
-                  ))}
-                  {detailData.trip_history.length === 0 && <p className="text-[#94A3B8]">No trips yet.</p>}
-                </div>
-              </div>
-              <div className="border border-[#E2E8F0] rounded-lg p-3">
-                <h4 className="font-semibold text-xs uppercase tracking-wider text-[#64748B] mb-2">
-                  Maintenance & Fuel ({detailData.maintenance_history.length} / {detailData.fuel_history.length})
+                  Maintenance History ({detailData.maintenance_history.length})
                 </h4>
                 <div className="space-y-2 max-h-48 overflow-y-auto text-xs">
                   {detailData.maintenance_history.map((m) => (
@@ -842,12 +819,21 @@ export function VehiclesPage() {
                       <span className="font-semibold text-[#DC2626]">{formatINR(m.total_cost)}</span>
                     </div>
                   ))}
+                  {detailData.maintenance_history.length === 0 && <p className="text-[#94A3B8]">No maintenance records yet.</p>}
+                </div>
+              </div>
+              <div className="border border-[#E2E8F0] rounded-lg p-3">
+                <h4 className="font-semibold text-xs uppercase tracking-wider text-[#64748B] mb-2">
+                  Fuel History ({detailData.fuel_history.length})
+                </h4>
+                <div className="space-y-2 max-h-48 overflow-y-auto text-xs">
                   {detailData.fuel_history.map((f) => (
                     <div key={f.id} className="flex justify-between border-b border-slate-100 pb-1.5">
                       <span>{f.fuel_code} • {f.litres}L ({formatDate(f.fuel_date)})</span>
                       <span className="font-semibold text-[#D97706]">{formatINR(f.total_amount)}</span>
                     </div>
                   ))}
+                  {detailData.fuel_history.length === 0 && <p className="text-[#94A3B8]">No fuel records yet.</p>}
                 </div>
               </div>
             </div>
@@ -865,6 +851,16 @@ export function VehiclesPage() {
         }?`}
         confirmLabel="Confirm"
         danger={deactivateTarget?.status !== "Inactive"}
+      />
+
+      <ConfirmDialog
+        open={Boolean(deleteTarget)}
+        onClose={() => setDeleteTarget(null)}
+        onConfirm={handleDeleteVehicle}
+        title="Delete Vehicle Permanently"
+        message={`Permanently delete ${deleteTarget?.registration_number} (${deleteTarget?.vehicle_name})? Any fuel, maintenance, and documents linked to this vehicle will also be removed.`}
+        confirmLabel="Delete Vehicle"
+        danger
       />
     </div>
   );

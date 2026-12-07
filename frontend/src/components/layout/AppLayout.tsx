@@ -3,15 +3,10 @@ import { NavLink, useLocation, useNavigate } from "react-router-dom";
 import {
   LayoutDashboard,
   Truck,
-  Users,
   UserCheck,
-  CalendarClock,
   Fuel,
   Wrench,
   Wallet,
-  Receipt,
-  IndianRupee,
-  TrendingUp,
   FileBarChart2,
   Bell,
   Settings,
@@ -36,14 +31,9 @@ const NAV_ITEMS: NavItem[] = [
   { to: "/", label: "Dashboard", icon: LayoutDashboard },
   { to: "/vehicles", label: "Vehicles", icon: Truck },
   { to: "/drivers", label: "Drivers", icon: UserCheck },
-  { to: "/customers", label: "Customers", icon: Users },
-  { to: "/bookings", label: "Bookings & Trips", icon: CalendarClock },
   { to: "/fuel", label: "Fuel Management", icon: Fuel },
   { to: "/maintenance", label: "Maintenance", icon: Wrench },
   { to: "/salaries", label: "Salary Management", icon: Wallet },
-  { to: "/expenses", label: "Expenses", icon: Receipt },
-  { to: "/payments", label: "Income & Payments", icon: IndianRupee },
-  { to: "/pnl", label: "Profit & Loss", icon: TrendingUp },
   { to: "/reports", label: "Reports", icon: FileBarChart2 },
   { to: "/notifications", label: "Notifications", icon: Bell },
   { to: "/settings", label: "Settings", icon: Settings },
@@ -90,7 +80,7 @@ export function AppLayout({ children }: { children: React.ReactNode }) {
     e.preventDefault();
     const q = searchQuery.trim();
     if (!q) return;
-    navigate(`/bookings?q=${encodeURIComponent(q)}`);
+    navigate(`/vehicles?q=${encodeURIComponent(q)}`);
   };
 
   const handleLogout = async () => {

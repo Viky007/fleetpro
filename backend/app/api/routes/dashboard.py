@@ -1,3 +1,4 @@
+from collections import defaultdict
 from datetime import date, timedelta
 from decimal import Decimal
 from typing import Optional
@@ -10,17 +11,13 @@ from app.api.deps import get_current_owner
 from app.core.cache import cached_call
 from app.core.database import get_read_db
 from app.models.base import to_decimal
-from app.models.booking import Trip, TripPayment
 from app.models.driver import Driver
-from app.models.finance import BusinessExpense, DriverSalaryRecord
+from app.models.finance import DriverSalaryRecord
+from app.models.operations import FuelRecord, MaintenanceRecord
 from app.models.system import Notification
 from app.models.user import User
 from app.models.vehicle import Vehicle
-from app.services.pnl_service import (
-    compute_monthly_series,
-    compute_pnl_summary,
-    resolve_date_range,
-)
+from app.services.pnl_service import resolve_date_range
 
 router = APIRouter(prefix="/dashboard", tags=["Dashboard"])
 
@@ -37,9 +34,6 @@ def get_dashboard(
     cache_key = f"dashboard:{period}:{s_d.isoformat()}:{e_d.isoformat()}"
 
     def _build() -> dict:
-        pnl = compute_pnl_summary(db, s_d, e_d)
-        monthly_series = compute_monthly_series(db, e_d.year)
-
         all_vehicles = db.scalars(select(Vehicle)).all()
         total_vehicles = len(all_vehicles)
         available_vehicles = sum(1 for v in all_vehicles if v.status == "Available")
@@ -49,15 +43,29 @@ def get_dashboard(
         active_drivers = db.scalars(select(Driver).where(Driver.status == "Active")).all()
         total_drivers = len(active_drivers)
 
-        pending_trips_all = db.scalars(
-            select(Trip)
-            .where(Trip.remaining_balance > Decimal("0.00"), Trip.status != "Cancelled")
-            .order_by(Trip.id.desc())
+        # Period Fuel, Maintenance, Business Expenses, Salaries
+        fuel_rows = db.scalars(
+            select(FuelRecord).where(FuelRecord.fuel_date >= s_d, FuelRecord.fuel_date <= e_d)
         ).all()
-        pending_customer_payments = sum(
-            (to_decimal(t.remaining_balance) for t in pending_trips_all),
-            Decimal("0.00"),
-        )
+        maint_rows = db.scalars(
+            select(MaintenanceRecord).where(
+                MaintenanceRecord.service_date >= s_d,
+                MaintenanceRecord.service_date <= e_d,
+                MaintenanceRecord.status != "Cancelled",
+            )
+        ).all()
+
+        start_ym, end_ym = s_d.strftime("%Y-%m"), e_d.strftime("%Y-%m")
+        period_salaries = db.scalars(
+            select(DriverSalaryRecord).where(
+                DriverSalaryRecord.salary_month >= start_ym,
+                DriverSalaryRecord.salary_month <= end_ym,
+            )
+        ).all()
+
+        total_fuel = sum((to_decimal(f.total_amount) for f in fuel_rows), Decimal("0.00"))
+        total_maint = sum((to_decimal(m.total_cost) for m in maint_rows), Decimal("0.00"))
+        total_salary = sum((to_decimal(s.gross_earned) for s in period_salaries), Decimal("0.00"))
 
         pending_salaries_all = db.scalars(
             select(DriverSalaryRecord)
@@ -69,15 +77,73 @@ def get_dashboard(
             Decimal("0.00"),
         )
 
-        recent_trips = db.scalars(select(Trip).order_by(Trip.id.desc()).limit(6)).all()
-        recent_payments = db.scalars(
-            select(TripPayment)
-            .order_by(TripPayment.payment_date.desc(), TripPayment.id.desc())
-            .limit(6)
+        # Vehicle-wise spend comparison (fuel + maintenance)
+        fuel_by_v: dict[int, Decimal] = defaultdict(lambda: Decimal("0.00"))
+        maint_by_v: dict[int, Decimal] = defaultdict(lambda: Decimal("0.00"))
+        for f in fuel_rows:
+            fuel_by_v[f.vehicle_id] += to_decimal(f.total_amount)
+        for m in maint_rows:
+            maint_by_v[m.vehicle_id] += to_decimal(m.total_cost)
+
+        vehicle_expenses = [
+            {
+                "vehicle_id": v.id,
+                "registration_number": v.registration_number,
+                "vehicle_name": v.vehicle_name,
+                "fuel_cost": float(fuel_by_v[v.id]),
+                "maintenance_cost": float(maint_by_v[v.id]),
+                "total_expenses": float(fuel_by_v[v.id] + maint_by_v[v.id]),
+            }
+            for v in all_vehicles
+        ]
+
+        # Monthly Fuel, Maintenance & Driver Salaries for the selected year
+        year = e_d.year
+        y_start, y_end = date(year, 1, 1), date(year, 12, 31)
+        y_fuel = db.scalars(
+            select(FuelRecord).where(FuelRecord.fuel_date >= y_start, FuelRecord.fuel_date <= y_end)
         ).all()
-        recent_expenses = db.scalars(
-            select(BusinessExpense)
-            .order_by(BusinessExpense.expense_date.desc(), BusinessExpense.id.desc())
+        y_maint = db.scalars(
+            select(MaintenanceRecord).where(
+                MaintenanceRecord.service_date >= y_start,
+                MaintenanceRecord.service_date <= y_end,
+                MaintenanceRecord.status != "Cancelled",
+            )
+        ).all()
+        y_sal = db.scalars(
+            select(DriverSalaryRecord).where(
+                DriverSalaryRecord.salary_month >= f"{year}-01",
+                DriverSalaryRecord.salary_month <= f"{year}-12",
+            )
+        ).all()
+
+        m_fuel: dict[int, Decimal] = defaultdict(lambda: Decimal("0.00"))
+        m_maint: dict[int, Decimal] = defaultdict(lambda: Decimal("0.00"))
+        m_sal: dict[int, Decimal] = defaultdict(lambda: Decimal("0.00"))
+        for f in y_fuel:
+            m_fuel[f.fuel_date.month] += to_decimal(f.total_amount)
+        for m in y_maint:
+            m_maint[m.service_date.month] += to_decimal(m.total_cost)
+        for s in y_sal:
+            try:
+                m_sal[int(s.salary_month.split("-")[1])] += to_decimal(s.gross_earned)
+            except (ValueError, IndexError):
+                pass
+
+        monthly_series = [
+            {
+                "month": date(year, mo, 1).strftime("%b"),
+                "month_key": f"{year}-{mo:02d}",
+                "fuel_cost": float(m_fuel[mo]),
+                "maintenance_cost": float(m_maint[mo]),
+                "driver_salary": float(m_sal[mo]),
+            }
+            for mo in range(1, 13)
+        ]
+
+        recent_maintenance = db.scalars(
+            select(MaintenanceRecord)
+            .order_by(MaintenanceRecord.service_date.desc(), MaintenanceRecord.id.desc())
             .limit(6)
         ).all()
 
@@ -164,66 +230,29 @@ def get_dashboard(
                 "running_vehicles": running_vehicles,
                 "vehicles_under_maintenance": maintenance_vehicles,
                 "total_drivers": total_drivers,
-                "total_trips": pnl["completed_trips_count"],
-                "total_revenue": pnl["total_revenue"],
-                "total_expenses": pnl["total_operating_expenses"],
-                "net_profit": pnl["operating_profit"],
-                "pending_customer_payments": float(pending_customer_payments),
+                "total_fuel_expense": float(total_fuel),
+                "total_maintenance_expense": float(total_maint),
+                "total_driver_salaries": float(total_salary),
                 "pending_driver_salaries": float(pending_driver_salaries),
             },
             "charts": {
                 "monthly_series": monthly_series,
-                "vehicle_comparison": pnl["vehicle_breakdown"],
+                "vehicle_expenses": vehicle_expenses,
             },
-            "recent_trips": [
+            "recent_maintenance": [
                 {
-                    "id": t.id,
-                    "trip_code": t.trip_code,
-                    "customer_name": t.customer.name if t.customer else "-",
-                    "vehicle": t.vehicle.registration_number if t.vehicle else "-",
-                    "driver": t.driver.full_name if t.driver else "-",
-                    "route": f"{t.booking.pickup_location} -> {t.booking.destination}" if t.booking else "-",
-                    "actual_trip_amount": float(t.actual_trip_amount),
-                    "status": t.status,
-                    "completed_at": t.completed_at,
+                    "id": m.id,
+                    "maintenance_code": m.maintenance_code,
+                    "vehicle": m.vehicle.registration_number if m.vehicle else "-",
+                    "category": m.category,
+                    "total_cost": float(m.total_cost),
+                    "service_date": m.service_date,
+                    "status": m.status,
                 }
-                for t in recent_trips
-            ],
-            "recent_payments": [
-                {
-                    "id": p.id,
-                    "payment_code": p.payment_code,
-                    "customer_name": p.customer.name if p.customer else "-",
-                    "amount": float(p.amount),
-                    "payment_method": p.payment_method,
-                    "payment_date": p.payment_date,
-                    "is_advance": p.is_advance,
-                }
-                for p in recent_payments
-            ],
-            "recent_expenses": [
-                {
-                    "id": e.id,
-                    "expense_code": e.expense_code,
-                    "category": e.category,
-                    "description": e.description,
-                    "amount": float(e.amount),
-                    "expense_date": e.expense_date,
-                }
-                for e in recent_expenses
+                for m in recent_maintenance
             ],
             "upcoming_services": upcoming_services,
             "expiring_documents": expiring_documents,
-            "pending_customer_payments_list": [
-                {
-                    "trip_id": t.id,
-                    "trip_code": t.trip_code,
-                    "customer_name": t.customer.name if t.customer else "-",
-                    "remaining_balance": float(t.remaining_balance),
-                    "payment_status": t.payment_status,
-                }
-                for t in pending_trips_all[:6]
-            ],
             "pending_driver_salaries_list": [
                 {
                     "salary_id": s.id,

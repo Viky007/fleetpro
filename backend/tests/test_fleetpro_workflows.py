@@ -1,4 +1,4 @@
-from datetime import date, datetime, timedelta, timezone
+from datetime import date, timedelta
 
 
 def test_complete_fleetpro_business_workflows(client):
@@ -39,6 +39,13 @@ def test_complete_fleetpro_business_workflows(client):
     # Unauthenticated access must fail
     assert client.get("/api/vehicles").status_code == 401
 
+    # Removed feature endpoints must not be exposed
+    assert client.get("/api/bookings", headers=headers).status_code == 404
+    assert client.get("/api/payments", headers=headers).status_code == 404
+    assert client.get("/api/pnl", headers=headers).status_code == 404
+    assert client.get("/api/customers", headers=headers).status_code == 404
+    assert client.get("/api/expenses", headers=headers).status_code == 404
+
     # 1. Register vehicles (one with expiring insurance for notification test)
     v1_res = client.post(
         "/api/vehicles",
@@ -69,7 +76,6 @@ def test_complete_fleetpro_business_workflows(client):
     assert v1_res.status_code == 201
     v1 = v1_res.json()
     assert v1["vehicle_code"] == "VEH-001"
-    # Monthly depreciation = (2400000 - 480000) / (8 * 12) = 20000.00
     assert v1["finance"]["monthly_depreciation"] == 20000.0
 
     # 2. Register 4 drivers covering Monthly, Daily, Per Trip, Hybrid
@@ -100,151 +106,28 @@ def test_complete_fleetpro_business_workflows(client):
         assert r.status_code == 201
         driver_ids.append(r.json()["id"])
 
-    # 3. Create customer & verify duplicate phone prevention
-    c1_res = client.post(
-        "/api/customers",
-        headers=headers,
-        json={"name": "Meenakshi Travels Client", "phone": "+91 9988776655", "email": "client@example.com"},
-    )
-    assert c1_res.status_code == 201
-    c1 = c1_res.json()
+    # Verify driver details endpoint works without trips
+    d_det = client.get(f"/api/drivers/{driver_ids[0]}", headers=headers)
+    assert d_det.status_code == 200
+    assert "completed_trips" not in d_det.json()
 
-    dup_cust = client.post(
-        "/api/customers",
-        headers=headers,
-        json={"name": "Duplicate Phone", "phone": "9988776655"},
-    )
-    assert dup_cust.status_code == 409
-
-    # 4 & 5. Create booking with advance, test overlap protection, assign vehicle & driver
-    pickup_dt = datetime.now(timezone.utc) - timedelta(hours=4)
-    return_dt = datetime.now(timezone.utc) + timedelta(hours=4)
-    b1_res = client.post(
-        "/api/bookings",
-        headers=headers,
-        json={
-            "customer_id": c1["id"],
-            "pickup_location": "Chennai",
-            "destination": "Pondicherry",
-            "pickup_datetime": pickup_dt.isoformat(),
-            "return_datetime": return_dt.isoformat(),
-            "trip_type": "Round Trip",
-            "estimated_km": 320,
-            "estimated_amount": 10000,
-            "advance_received": 2000,
-            "advance_payment_method": "UPI",
-        },
-    )
-    assert b1_res.status_code == 201
-    b1 = b1_res.json()
-
-    assign_res = client.post(
-        f"/api/bookings/{b1['id']}/assign",
-        headers=headers,
-        json={"vehicle_id": v1["id"], "driver_id": driver_ids[2]},  # Per Trip driver
-    )
-    assert assign_res.status_code == 200
-    assert assign_res.json()["status"] == "Vehicle Assigned"
-
-    # Overlapping booking for same vehicle or driver must return 409
-    overlap_res = client.post(
-        "/api/bookings",
-        headers=headers,
-        json={
-            "customer_id": c1["id"],
-            "vehicle_id": v1["id"],
-            "driver_id": driver_ids[0],
-            "pickup_location": "Chennai",
-            "destination": "Vellore",
-            "pickup_datetime": pickup_dt.isoformat(),
-            "return_datetime": return_dt.isoformat(),
-            "trip_type": "Outstation",
-            "estimated_km": 200,
-            "estimated_amount": 5000,
-        },
-    )
-    assert overlap_res.status_code == 409
-
-    # Cancelled booking must NOT generate revenue
-    b_cancel_res = client.post(
-        "/api/bookings",
-        headers=headers,
-        json={
-            "customer_id": c1["id"],
-            "pickup_location": "Chennai",
-            "destination": "Madurai",
-            "pickup_datetime": (pickup_dt + timedelta(days=5)).isoformat(),
-            "return_datetime": (return_dt + timedelta(days=6)).isoformat(),
-            "trip_type": "Multi-Day Tour",
-            "estimated_km": 900,
-            "estimated_amount": 25000,
-        },
-    )
-    assert b_cancel_res.status_code == 201
-    assert client.post(f"/api/bookings/{b_cancel_res.json()['id']}/cancel", headers=headers, json={"reason": "Client changed plan"}).status_code == 200
-
-    # 6. Start & complete trip
-    start_res = client.post(f"/api/bookings/{b1['id']}/start", headers=headers, json={"starting_km": 15000})
-    assert start_res.status_code == 200
-    assert start_res.json()["status"] == "In Progress"
-
-    comp_res = client.post(
-        f"/api/bookings/{b1['id']}/complete",
-        headers=headers,
-        json={
-            "starting_km": 15000,
-            "ending_km": 15350,
-            "actual_trip_amount": 12000,
-            "fuel_expenses": 2500,
-            "toll_expenses": 400,
-            "parking_expenses": 100,
-            "driver_allowance": 500,
-            "other_expenses": 0,
-            "customer_payment": 5000,
-            "payment_method": "Cash",
-        },
-    )
-    assert comp_res.status_code == 200
-    completed = comp_res.json()
-    trip_id = completed["trip"]["id"]
-    assert completed["trip"]["total_distance_km"] == 350
-    assert completed["trip"]["direct_expenses_total"] == 3500.0
-    assert completed["trip"]["trip_contribution"] == 8500.0
-    # Advance 2000 + Completion payment 5000 = 7000 received; remaining = 5000
-    assert completed["trip"]["amount_received"] == 7000.0
-    assert completed["trip"]["remaining_balance"] == 5000.0
-    assert completed["trip"]["payment_status"] == "Partially Paid"
-
-    # 7. Record partial final payment (2000 now, leaving 3000 pending for notification check)
-    pay2 = client.post(
-        "/api/payments",
-        headers=headers,
-        json={"trip_id": trip_id, "booking_id": b1["id"], "amount": 2000, "payment_method": "UPI"},
-    )
-    assert pay2.status_code == 201
-    assert pay2.json()["remaining_balance"] == 3000.0
-
-    # 8. Fuel records:
-    # A) Fuel linked to trip_id -> automatically flagged included_in_trip_expense=True so NOT double-counted!
-    f_linked = client.post(
+    # 3. Fuel records: 25L * 100 = 2500 and 10L * 100 = 1000 -> total 3500
+    f1 = client.post(
         "/api/fuel",
         headers=headers,
         json={
             "vehicle_id": v1["id"],
-            "trip_id": trip_id,
             "fuel_date": today.isoformat(),
             "fuel_type": "Diesel",
             "litres": 25,
             "price_per_litre": 100,
             "odometer": 15350,
-            "included_in_trip_expense": False,
         },
     )
-    assert f_linked.status_code == 201
-    assert f_linked.json()["included_in_trip_expense"] is True
+    assert f1.status_code == 201
+    assert f1.json()["total_amount"] == 2500.0
 
-    # B) Standalone fuel record: 10L * 100 = 1000 (should add 1000 to Fuel Cost)
-    f_standalone = client.post(
+    f2 = client.post(
         "/api/fuel",
         headers=headers,
         json={
@@ -256,10 +139,10 @@ def test_complete_fleetpro_business_workflows(client):
             "odometer": 15500,
         },
     )
-    assert f_standalone.status_code == 201
-    assert f_standalone.json()["total_amount"] == 1000.0
+    assert f2.status_code == 201
+    assert f2.json()["total_amount"] == 1000.0
 
-    # 9. Maintenance: Labour 1000 + Parts 2000 + Other 500 = 3500
+    # 5. Maintenance: Labour 1000 + Parts 2000 + Other 500 = 3500
     m_res = client.post(
         "/api/maintenance",
         headers=headers,
@@ -278,10 +161,16 @@ def test_complete_fleetpro_business_workflows(client):
     )
     assert m_res.status_code == 201
     assert m_res.json()["total_cost"] == 3500.0
-    assert client.put(f"/api/maintenance/{m_res.json()['id']}", headers=headers, json={"status": "Completed", "mark_vehicle_available": True}).status_code == 200
+    assert (
+        client.put(
+            f"/api/maintenance/{m_res.json()['id']}",
+            headers=headers,
+            json={"status": "Completed", "mark_vehicle_available": True},
+        ).status_code
+        == 200
+    )
 
-    # 10, 11, 12. Driver Advances + All 4 Salary Calculations + Multiple Salary Payments
-    # Advance of 2000 to Monthly driver (driver_ids[0])
+    # 6. Driver Advances + All 4 Salary Calculations + Multiple Salary Payments
     adv_res = client.post(
         "/api/salaries/advances",
         headers=headers,
@@ -300,9 +189,17 @@ def test_complete_fleetpro_business_workflows(client):
     assert s_monthly["net_payable"] == 16500.0
 
     # Multiple salary payments: 10000 then 4000 (2500 left pending)
-    sp1 = client.post(f"/api/salaries/{s_monthly['id']}/payments", headers=headers, json={"amount": 10000, "payment_date": today.isoformat(), "payment_method": "Bank Transfer"})
+    sp1 = client.post(
+        f"/api/salaries/{s_monthly['id']}/payments",
+        headers=headers,
+        json={"amount": 10000, "payment_date": today.isoformat(), "payment_method": "Bank Transfer"},
+    )
     assert sp1.status_code == 201
-    sp2 = client.post(f"/api/salaries/{s_monthly['id']}/payments", headers=headers, json={"amount": 4000, "payment_date": today.isoformat(), "payment_method": "UPI"})
+    sp2 = client.post(
+        f"/api/salaries/{s_monthly['id']}/payments",
+        headers=headers,
+        json={"amount": 4000, "payment_date": today.isoformat(), "payment_method": "UPI"},
+    )
     assert sp2.status_code == 201
     assert sp2.json()["paid_amount"] == 14000.0
     assert sp2.json()["pending_amount"] == 2500.0
@@ -315,14 +212,14 @@ def test_complete_fleetpro_business_workflows(client):
     ).json()
     assert s_daily["gross_earned"] == 14000.0
 
-    # Per Trip: driver_ids[2] completed 1 trip * 1200 = 1200
+    # Per Trip: manual eligible_trips = 2 * 1200 = 2400
     s_pertrip = client.post(
         "/api/salaries/calculate",
         headers=headers,
-        json={"driver_id": driver_ids[2], "salary_month": ym},
+        json={"driver_id": driver_ids[2], "salary_month": ym, "eligible_trips": 2},
     ).json()
-    assert s_pertrip["eligible_trips"] == 1
-    assert s_pertrip["gross_earned"] == 1200.0
+    assert s_pertrip["eligible_trips"] == 2
+    assert s_pertrip["gross_earned"] == 2400.0
 
     # Hybrid: 10000 base + 1000 trip allowance = 11000
     s_hybrid = client.post(
@@ -332,80 +229,68 @@ def test_complete_fleetpro_business_workflows(client):
     ).json()
     assert s_hybrid["gross_earned"] == 11000.0
 
-    # Business expenses: Office Rent (operating) = 5000, Loan Interest (operating) = 4000, Loan Principal (cash flow only!) = 15000
-    assert client.post("/api/expenses", headers=headers, json={"expense_date": today.isoformat(), "category": "Office Rent", "description": "Office rent", "amount": 5000}).status_code == 201
-    assert client.post("/api/expenses", headers=headers, json={"expense_date": today.isoformat(), "category": "Loan Interest", "description": "Vehicle loan interest", "amount": 4000, "vehicle_id": v1["id"]}).status_code == 201
-    assert client.post("/api/expenses", headers=headers, json={"expense_date": today.isoformat(), "category": "Loan Principal", "description": "Vehicle loan principal", "amount": 15000, "vehicle_id": v1["id"]}).status_code == 201
+    # 7. Verify Vehicle details & expense summary
+    v_det = client.get(f"/api/vehicles/{v1['id']}", headers=headers).json()
+    assert v_det["expense_summary"]["fuel_cost"] == 3500.0
+    assert v_det["expense_summary"]["maintenance_cost"] == 3500.0
+    assert v_det["expense_summary"]["total_expenses"] == 7000.0
 
-    # 13 & 14. Verify P&L and Vehicle-wise Profit (NO double counting!)
-    pnl = client.get("/api/pnl?period=this_month", headers=headers).json()["summary"]
-    # Revenue: ONLY completed trip actual_trip_amount = 12000 (advances & partial payments NOT duplicated; cancelled NOT counted)
-    assert pnl["total_revenue"] == 12000.0
-    # Fuel: Trip direct fuel (2500) + standalone fuel (1000) = 3500 (linked fuel record NOT counted twice!)
-    assert pnl["breakdown"]["fuel_cost"] == 3500.0
-    # Trip other direct expenses: Toll (400) + Parking (100) + Allowance (500) = 1000
-    assert pnl["breakdown"]["trip_direct_other"] == 1000.0
-    # Maintenance: 3500
-    assert pnl["breakdown"]["maintenance_cost"] == 3500.0
-    # Salaries (gross earned): 18500 + 14000 + 1200 + 11000 = 44700
-    assert pnl["breakdown"]["driver_salary"] == 44700.0
-    # Loan Interest: 4000; Other operating: 5000; Depreciation: 20000; Loan Principal (15000) EXCLUDED from operating expenses!
-    assert pnl["breakdown"]["loan_interest"] == 4000.0
-    assert pnl["breakdown"]["other_business_expenses"] == 5000.0
-    assert pnl["breakdown"]["depreciation"] == 20000.0
-    assert pnl["cash_flow"]["loan_principal_repayment"] == 15000.0
-    # Cash inflow = 2000 (advance) + 5000 (completion) + 2000 (partial) = 9000
-    assert pnl["cash_flow"]["cash_inflow"] == 9000.0
-
-    # Vehicle breakdown check
-    vb = pnl["vehicle_breakdown"][0]
-    assert vb["revenue"] == 12000.0
-    assert vb["fuel_cost"] == 3500.0
-    assert vb["maintenance_cost"] == 3500.0
-
-    # 15. Verify PDF, Excel, CSV exports + Invoice + Payment Receipt + Salary Receipt + DB Backup
-    assert client.get(f"/api/trips/{trip_id}/invoice", headers=headers).headers["content-type"] == "application/pdf"
-    assert client.get(f"/api/payments/{pay2.json()['id']}/receipt", headers=headers).headers["content-type"] == "application/pdf"
+    # 8. Verify PDF, Excel, CSV exports + Salary Receipt + DB Backup + single all-in-one Fleet Report
     assert client.get(f"/api/salaries/{s_monthly['id']}/receipt", headers=headers).headers["content-type"] == "application/pdf"
-    assert client.get("/api/reports/profit_loss/export?format=pdf", headers=headers).headers["content-type"] == "application/pdf"
-    assert "spreadsheetml" in client.get("/api/reports/vehicle_profit/export?format=excel", headers=headers).headers["content-type"]
-    assert "text/csv" in client.get("/api/reports/trip_history/export?format=csv", headers=headers).headers["content-type"]
+    assert client.get("/api/reports/fleet_summary/export?format=pdf", headers=headers).headers["content-type"] == "application/pdf"
+    assert "spreadsheetml" in client.get("/api/reports/fleet_summary/export?format=excel", headers=headers).headers["content-type"]
+    assert "text/csv" in client.get("/api/reports/fleet_summary/export?format=csv", headers=headers).headers["content-type"]
     assert client.get("/api/settings/backup", headers=headers).headers["content-type"] == "application/zip"
 
-    # 16. Verify Notifications & Dashboard
+    catalog = client.get("/api/reports/catalog", headers=headers).json()
+    assert len(catalog) == 1
+    assert catalog[0]["id"] == "fleet_summary"
+    r_res = client.get("/api/reports/fleet_summary?period=this_month", headers=headers)
+    assert r_res.status_code == 200
+    sections_in_report = {row[0] for row in r_res.json()["rows"]}
+    assert sections_in_report == {"Vehicle", "Driver", "Fuel", "Maintenance", "Salary"}
+
+    # 9. Verify Notifications & Dashboard
     notifs = client.get("/api/notifications", headers=headers).json()["notifications"]
     categories = {n["category"] for n in notifs}
-    assert "Vehicle Document" in categories  # Expiring insurance in 5 days
-    assert "Driver Licence" in categories    # Expiring licence in 6 days
-    assert "Payment Pending" in categories   # Customer owes 3000
-    assert "Salary Pending" in categories    # Monthly driver pending 2500
+    assert "Vehicle Document" in categories
+    assert "Driver Licence" in categories
+    assert "Salary Pending" in categories
+    assert "Payment Pending" not in categories
 
     dash = client.get("/api/dashboard?period=this_month", headers=headers).json()
     assert dash["kpis"]["total_vehicles"] == 1
-    assert dash["kpis"]["total_revenue"] == 12000.0
-    assert dash["kpis"]["pending_customer_payments"] == 3000.0
-    # Monthly pending (2500) + Daily (14000) + Per Trip (1200) + Hybrid (11000) = 28700.0
-    assert dash["kpis"]["pending_driver_salaries"] == 28700.0
+    assert "total_customers" not in dash["kpis"]
+    assert "total_business_expenses" not in dash["kpis"]
+    assert dash["kpis"]["total_fuel_expense"] == 3500.0
+    assert dash["kpis"]["total_maintenance_expense"] == 3500.0
+    # Gross salaries: 18500 + 14000 + 2400 + 11000 = 45900
+    assert dash["kpis"]["total_driver_salaries"] == 45900.0
+    # Pending: 2500 + 14000 + 2400 + 11000 = 29900
+    assert dash["kpis"]["pending_driver_salaries"] == 29900.0
 
-    # Verify all 13 reports return 200 OK
-    catalog = client.get("/api/reports/catalog", headers=headers).json()
-    assert len(catalog) == 13
-    for item in catalog:
-        r_res = client.get(f"/api/reports/{item['id']}?period=this_month", headers=headers)
-        assert r_res.status_code == 200
-
-    # Verify auditable financial adjustment updates P&L and logs audit entry
-    adj = client.post(
-        "/api/pnl/adjustments",
+    # 10. Verify deletion for Vehicles and Salaries
+    v_temp = client.post(
+        "/api/vehicles",
         headers=headers,
         json={
-            "adjustment_date": today.isoformat(),
-            "adjustment_type": "revenue_credit",
-            "amount": 500,
-            "vehicle_id": v1["id"],
-            "reason": "Extra waiting charge agreed post-trip",
+            "registration_number": "TN09ZZ9999",
+            "vehicle_name": "Temp Sedan",
+            "brand": "Maruti",
+            "model": "Dzire",
+            "vehicle_type": "Sedan",
+            "manufacturing_year": 2024,
         },
-    )
-    assert adj.status_code == 201
-    pnl_after = client.get("/api/pnl?period=this_month", headers=headers).json()["summary"]
-    assert pnl_after["total_revenue"] == 12500.0
+    ).json()
+    assert client.delete(f"/api/vehicles/{v_temp['id']}", headers=headers).status_code == 200
+    assert client.delete(f"/api/vehicles/{v1['id']}", headers=headers).status_code == 200
+
+    assert client.delete(f"/api/salaries/{s_daily['id']}", headers=headers).status_code == 200
+    assert client.delete(f"/api/salaries/{s_monthly['id']}", headers=headers).status_code == 200
+    assert client.delete(f"/api/salaries/advances/{adv_res.json()['id']}", headers=headers).status_code == 200
+    adv_temp = client.post(
+        "/api/salaries/advances",
+        headers=headers,
+        json={"driver_id": driver_ids[1], "advance_date": today.isoformat(), "amount": 500, "payment_method": "Cash"},
+    ).json()
+    assert client.delete(f"/api/salaries/advances/{adv_temp['id']}", headers=headers).status_code == 200
